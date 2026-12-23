@@ -16,9 +16,11 @@ memanggil Space langsung dari browser (tanpa backend).
 | Server | `app/` + `static/` | FastAPI (Python) | Lokal/VPS, riwayat klip permanen di disk |
 | Statis | `docs/` | tidak ada (browser → HF Space) | GitHub Pages, cukup hosting statis |
 
-Keduanya memakai daftar Space dan strategi fallback yang sama; bedanya versi statis
-memakai `@gradio/client` di browser sehingga token HF (opsional) disimpan di
-localStorage, bukan di server.
+Keduanya memakai daftar Space dan strategi fallback yang sama. Versi statis
+memanggil protokol antrean Gradio (`/upload`, `/queue/join`, `/queue/data`)
+langsung dengan `fetch`, tanpa library dan tanpa CDN — sehingga pesan error asli
+dari Space (misalnya kuota ZeroGPU habis) bisa ditampilkan apa adanya. Token HF
+(opsional) disimpan di localStorage, bukan di server.
 
 ## Fitur
 
