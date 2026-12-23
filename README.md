@@ -157,16 +157,23 @@ Kuota ZeroGPU dihitung per akun/IP dan berlaku lintas semua Space ZeroGPU. Mengg
 Space publik tidak menambah jatah. Hanya GPU milik sendiri (atau GPU gratis notebook)
 yang benar-benar tanpa batas.
 
-## Automation penjaga endpoint
+## Menjalankan model di PC sendiri (tanpa kuota)
 
-`automation/endpoint-watchdog/` adalah plugin automation OpenHands yang berjalan
-cron (bawaan tiap 20 menit) tanpa LLM:
+`local/serve.py` menjalankan LTX-Video di GPU-mu, membuka tunnel `gradio.live`,
+dan menerbitkan URL-nya ke `status.json`. Aplikasi membaca berkas itu dan
+memakai servermu lebih dulu. Panduan lengkap: [`local/README.md`](local/README.md).
 
-1. Mengecek `{endpoint}/gradio_api/info` dan `/config`.
-2. Bila endpoint mati, menjalankan `restart_command` atau me-restart Space HF
-   (`hf_space_id`).
-3. Menerbitkan `status.json` ke branch `gh-pages`; aplikasi membacanya lalu
-   otomatis memakai endpoint yang hidup.
+## Automation pengawas endpoint
+
+`automation/endpoint-watchdog/` adalah plugin automation (`runner: script`, tanpa
+LLM) yang berjalan cron tiap 20 menit:
+
+1. membaca `status.json` milik PC pemilik untuk tahu URL yang sedang hidup;
+2. mengecek `{endpoint}/gradio_api/info` dan `/config`;
+3. bila mati, menjalankan `restart_command` (mis. SSH ke PC) atau me-restart Space
+   HF, lalu memakai URL baru yang dicetak perintah itu;
+4. menulis laporan `watchdog.json` — terpisah dari `status.json` supaya dua
+   penulis tidak saling menimpa.
 
 Batasnya: satu run automation maksimal 30 menit, dan tautan `gradio.live` hidup di
 dalam proses yang membuatnya. Jadi automation ini **menyalakan ulang** endpoint,

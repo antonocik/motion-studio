@@ -200,12 +200,16 @@ def serve(model_id: str, low_vram: bool, share: bool, token: str) -> None:
         log(f"melayani di {public}")
         log(publish_status(public, True, "PC lokal siap", token))
 
+        last_beat = time.time()
         try:
             while True:
                 time.sleep(60)
                 if share and not tunnel_alive(public):
                     log("tunnel mati, membuka tunnel baru")
                     break
+                if time.time() - last_beat >= HEARTBEAT_SECONDS:
+                    last_beat = time.time()
+                    log(publish_status(public, True, "detak rutin", token))
         finally:
             try:
                 demo.close()
