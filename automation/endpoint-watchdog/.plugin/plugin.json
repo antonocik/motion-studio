@@ -1,0 +1,64 @@
+{
+  "name": "motion-studio-endpoint-watchdog",
+  "version": "0.1.0",
+  "description": "Mengawasi endpoint image-to-video yang diterbitkan PC pemilik: cek kesehatan tiap 20 menit, menyalakan ulang bila mati, dan menulis laporan watchdog.json tanpa menimpa status pemilik.",
+  "automation": {
+    "schema_version": "openhands.automation.plugin.v1",
+    "entrypoint": {
+      "runner": "script",
+      "command": "python3 scripts/main.py"
+    },
+    "config_schema": {
+      "type": "object",
+      "required": [],
+      "additionalProperties": false,
+      "properties": {
+        "status_url": {
+          "type": "string",
+          "default": "https://antonocik.github.io/motion-studio/status.json",
+          "description": "Berkas status yang diterbitkan PC pemilik; sumber URL endpoint yang dipantau"
+        },
+        "endpoint_url": {
+          "type": "string",
+          "default": "",
+          "description": "Opsional: paksa URL tertentu, menimpa isi status_url"
+        },
+        "api_name": {
+          "type": "string",
+          "default": "/generate_video",
+          "description": "Nama endpoint Gradio yang harus tersedia agar dianggap sehat"
+        },
+        "restart_command": {
+          "type": "string",
+          "default": "",
+          "description": "Opsional: perintah untuk menyalakan ulang server, mis. ssh user@host 'systemctl --user restart motion-studio'. URL baru yang dicetak akan dipakai"
+        },
+        "hf_space_id": {
+          "type": "string",
+          "default": "",
+          "description": "Opsional: id Space (owner/nama) yang di-restart lewat API Hugging Face bila endpoint mati"
+        },
+        "report_repo": {
+          "type": "string",
+          "default": "antonocik/motion-studio",
+          "description": "Repo GitHub tujuan laporan watchdog"
+        },
+        "report_path": {
+          "type": "string",
+          "default": "watchdog.json",
+          "description": "Path laporan watchdog (jangan pakai status.json: itu milik PC pemilik)"
+        },
+        "report_branch": {
+          "type": "string",
+          "default": "gh-pages",
+          "description": "Branch yang dilayani GitHub Pages"
+        }
+      }
+    },
+    "suggested_trigger": {
+      "type": "cron",
+      "schedule": "*/20 * * * *",
+      "timezone": "UTC"
+    }
+  }
+}

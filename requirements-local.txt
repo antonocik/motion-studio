@@ -1,0 +1,10 @@
+# Dependensi untuk menjalankan server di PC sendiri (local/serve.py).
+# Butuh GPU NVIDIA (CUDA) dengan VRAM ~12 GB untuk LTX-Video 2B.
+torch>=2.4
+diffusers>=0.32
+transformers>=4.44
+accelerate>=0.34
+imageio>=2.34
+imageio-ffmpeg>=0.5
+gradio>=4.44,<6
+Pillow>=10.0

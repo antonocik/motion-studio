@@ -11,7 +11,7 @@
       href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./styles.css?v=8" />
   </head>
   <body>
     <div class="aurora" aria-hidden="true">
@@ -98,7 +98,7 @@
               <label for="steps">Langkah difusi</label>
               <output id="stepsOut">6</output>
             </div>
-            <input type="range" id="steps" min="4" max="20" step="1" value="6" />
+            <input type="range" id="steps" min="4" max="12" step="1" value="6" />
           </div>
         </div>
 
@@ -127,13 +127,50 @@
               <select id="provider"></select>
             </div>
             <div class="field">
+              <label class="check" for="ecoMode">
+                <input type="checkbox" id="ecoMode" />
+                <span>Hemat kuota GPU — 4 langkah, durasi maks 2 dtk</span>
+              </label>
+              <p class="field__note">
+                Kuota ZeroGPU dihitung dalam detik-GPU, bukan jumlah video. Langkah dan durasi lebih
+                sedikit membuat satu generasi jauh lebih murah, jadi jatah harian bisa dipakai untuk
+                lebih banyak klip.
+              </p>
+            </div>
+            <div class="field">
               <label for="hfToken">Token Hugging Face (opsional)</label>
               <input type="password" id="hfToken" placeholder="hf_..." autocomplete="off" />
               <p class="field__note">
                 Disimpan hanya di localStorage browser kamu. Tanpa token, generasi memakai kuota
                 anonim per-IP. Token akun PRO memberi kuota harian jauh lebih besar.
               </p>
+              <label class="check" for="noToken">
+                <input type="checkbox" id="noToken" />
+                <span>Abaikan token — paksa pakai kuota anonim</span>
+              </label>
+              <p class="field__note">
+                Kuota token dan kuota anonim adalah dua jatah terpisah di Hugging Face. Kalau jatah
+                token habis, sakelar ini membuat aplikasi mencoba jatah anonim.
+              </p>
             </div>
+            <div class="field">
+              <label for="customUrl">Endpoint Gradio milik sendiri (opsional)</label>
+              <input type="url" id="customUrl" placeholder="https://xxxxx.gradio.live" />
+              <div class="seed-row">
+                <input type="text" id="customApi" placeholder="/generate_video" aria-label="Nama API" />
+              </div>
+              <p class="field__note" id="watchdogNote" hidden></p>
+              <p class="field__note">
+                Isi URL Gradio milikmu — misalnya dari notebook gratis di Kaggle/Colab atau server di
+                komputermu. Endpoint ini dicoba lebih dulu dan <strong>kuota Hugging Face tidak dipakai
+                sama sekali</strong>; bila gagal, aplikasi tetap jatuh ke Space publik. Kosongkan untuk
+                kembali memakai Space publik saja.
+              </p>
+            </div>
+            <p class="field__note">
+              Batas kuota GPU ditetapkan oleh Hugging Face per akun/IP dan tidak bisa dilewati dari
+              aplikasi ini. Untuk tanpa batas sepenuhnya, pakai endpoint sendiri di atas.
+            </p>
           </div>
         </details>
 
@@ -206,6 +243,6 @@
 
     <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 
-    <script type="module" src="./app.js"></script>
+    <script type="module" src="./app.js?v=8"></script>
   </body>
 </html>

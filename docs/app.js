@@ -30,14 +30,67 @@ const PROVIDERS = [
       duration_seconds: Math.min(s.duration, 5),
       guidance_scale: s.guidance,
       guidance_scale_2: 1,
-      seed: s.seed,
-      randomize_seed: false,
+      seed: Math.max(0, s.seed),
+      randomize_seed: s.seed < 0,
       end_image: null,
     }),
   },
   {
+    key: "wan-lightning",
+    label: "Wan 2.2 Lightning",
+    space: "AST-1320/Wan-2.2-14B-Image-to-Video-Lightning",
+    url: "https://ast-1320-wan-2-2-14b-image-to-video-lightning.hf.space",
+    api: "/generate_video",
+    maxDuration: 5,
+    build: (s, file) => ({
+      input_image: file,
+      last_image: null,
+      prompt: s.prompt,
+      steps: s.steps,
+      negative_prompt: s.negative,
+      duration_seconds: Math.min(s.duration, 5),
+      guidance_scale: s.guidance,
+      guidance_scale_2: 1,
+      seed: Math.max(0, s.seed),
+      randomize_seed: s.seed < 0,
+      quality: 6,
+      scheduler: "UniPCMultistep",
+      flow_shift: 3,
+      frame_multiplier: 16,
+      safe_mode: true,
+      auto_lora_enabled: true,
+      video_component: true,
+    }),
+  },
+  {
+    key: "wan-a14b-lightning",
+    label: "Wan 2.2 I2V A14B · Lightning",
+    space: "Saravutw/WAN2.2_I2V_LIGHTNING_4-8step_custom",
+    url: "https://saravutw-wan2-2-i2v-lightning-4-8step-custom.hf.space",
+    api: "/generate_video",
+    maxDuration: 5,
+    build: (s, file) => ({
+      input_image: file,
+      last_image: null,
+      prompt: s.prompt,
+      steps: Math.min(s.steps, 8),
+      negative_prompt: s.negative,
+      duration_seconds: Math.min(s.duration, 5),
+      guidance_scale: s.guidance,
+      guidance_scale_2: 1,
+      seed: Math.max(0, s.seed),
+      randomize_seed: s.seed < 0,
+      quality: 5,
+      scheduler: "UniPCMultistep",
+      flow_shift: 3,
+      frame_multiplier: 16,
+      safe_mode: false,
+      video_component: true,
+    }),
+  },
+  {
     key: "wan-presales",
-    label: "Wan 2.2 I2V (PreSales)",
+    label: "Wan 2.2 I2V (PreSales, butuh PRO)",
     space: "preSalesAIAutomation/imagetovideo",
     url: "https://presalesaiautomation-imagetovideo.hf.space",
     api: "/generate_video_sync",
@@ -50,39 +103,11 @@ const PROVIDERS = [
       duration_seconds: Math.min(s.duration, 5),
       guidance_scale: s.guidance,
       guidance_scale_2: 1,
-      seed: s.seed,
-      randomize_seed: false,
-    }),
-  },
-  {
-    key: "wan-lightning",
-    label: "Wan 2.2 Lightning",
-    space: "AST-1320/Wan-2.2-14B-Image-to-Video-Lightning",
-    url: "https://ast-1320-wan-2-2-14b-image-to-video-lightning.hf.space",
-    api: "/generate_video",
-    maxDuration: 5.1,
-    build: (s, file) => ({
-      input_image: file,
-      last_image: null,
-      prompt: s.prompt,
-      steps: s.steps,
-      negative_prompt: s.negative,
-      duration_seconds: Math.min(s.duration, 5),
-      guidance_scale: s.guidance,
-      guidance_scale_2: 1,
-      seed: s.seed,
-      randomize_seed: false,
-      quality: 6,
-      scheduler: "UniPCMultistep",
-      flow_shift: 3,
-      frame_multiplier: "16",
-      safe_mode: true,
-      auto_lora_enabled: true,
-      video_component: false,
+      seed: Math.max(0, s.seed),
+      randomize_seed: s.seed < 0,
     }),
   },
 ];
-
 const state = {
   file: null,
   busy: false,
@@ -173,12 +198,19 @@ async function getEndpoint(space, apiName, token) {
       const fnIndex = (config.dependencies || []).findIndex((dependency) => dependency.api_name === name);
       if (fnIndex < 0) throw new Error(`Endpoint ${apiName} tidak tersedia di Space ini.`);
 
-      const paramNames = (info.named_endpoints?.[`/${name}`]?.parameters || []).map(
-        (parameter) => parameter.parameter_name
-      );
-      if (!paramNames.length) throw new Error(`Parameter ${apiName} tidak terbaca dari Space.`);
+      const parameters = info.named_endpoints?.[`/${name}`]?.parameters || [];
+      if (!parameters.length) throw new Error(`Parameter ${apiName} tidak terbaca dari Space.`);
 
-      return { fnIndex, paramNames };
+      const paramNames = parameters.map((parameter) => parameter.parameter_name);
+      const specs = parameters.map((parameter) => ({
+        name: parameter.parameter_name,
+        kind: parameter.type?.type || null,
+        enum: Array.isArray(parameter.type?.enum) ? parameter.type.enum : null,
+        default: parameter.parameter_has_default ? parameter.parameter_default : null,
+        ...parseRange(parameter.type?.description),
+      }));
+
+      return { fnIndex, paramNames, specs };
     })();
     endpointCache.set(key, promise);
   }
@@ -190,12 +222,67 @@ async function getEndpoint(space, apiName, token) {
   }
 }
 
-function toPositional(params, paramNames, apiName) {
-  const unknown = Object.keys(params).filter((key) => !paramNames.includes(key));
-  if (unknown.length) {
+function parseRange(description) {
+  const match = String(description || "").match(/between\s+(-?[\d.]+)\s+and\s+(-?[\d.]+)/i);
+  if (!match) return { min: null, max: null };
+  return { min: Number(match[1]), max: Number(match[2]) };
+}
+
+function coerceValue(value, spec) {
+  if (value && typeof value === "object" && value.meta?._type) return value;
+  if (value === null || value === undefined) return spec.default ?? null;
+
+  if (spec.enum) {
+    if (spec.enum.includes(value)) return value;
+    const numeric = typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+    if (!Number.isNaN(numeric) && spec.enum.includes(numeric)) return numeric;
+    if (spec.enum.includes(String(value))) return String(value);
+    return spec.default ?? spec.enum[0];
+  }
+
+  if (spec.kind === "number" && typeof value === "number") {
+    let clamped = value;
+    if (spec.min !== null && clamped < spec.min) clamped = spec.min;
+    if (spec.max !== null && clamped > spec.max) clamped = spec.max;
+    if (clamped !== value) console.warn(`${spec.name} disesuaikan dari ${value} ke ${clamped}`);
+    return clamped;
+  }
+
+  return value;
+}
+
+function toPositional(params, specs, apiName, lenient = false) {
+  const known = specs.map((spec) => spec.name);
+  const unknown = Object.keys(params).filter((key) => !known.includes(key));
+  if (unknown.length && !lenient) {
     throw new Error(`Parameter ${unknown.join(", ")} tidak dikenal oleh ${apiName}.`);
   }
-  return paramNames.map((name) => (name in params ? params[name] : null));
+  return specs.map((spec) => coerceValue(spec.name in params ? params[spec.name] : null, spec));
+}
+
+function buildGeneric(settings, file) {
+  const frames = Math.max(9, Math.round((settings.duration * 24) / 8) * 8 + 1);
+  return {
+    input_image: file,
+    image: file,
+    init_image: file,
+    first_frame: file,
+    prompt: settings.prompt,
+    negative_prompt: settings.negative,
+    steps: settings.steps,
+    num_inference_steps: settings.steps,
+    duration_seconds: settings.duration,
+    num_frames: frames,
+    video_length: frames,
+    fps: 24,
+    width: 704,
+    height: 480,
+    seed: Math.max(0, settings.seed),
+    randomize_seed: settings.seed < 0,
+    guidance_scale: settings.guidance,
+    guidance: settings.guidance,
+    video_component: true,
+  };
 }
 
 async function uploadImage(space, file, token) {
@@ -267,12 +354,12 @@ async function submitOnce(provider, settings, file, onStatus) {
   const { url: space } = provider;
   const token = settings.token;
 
-  const { fnIndex, paramNames } = await getEndpoint(space, provider.api, token);
+  const { fnIndex, specs } = await getEndpoint(space, provider.api, token);
   const fileData = await uploadImage(space, file, token);
   const sessionHash = randId();
   const eventId = await queueJoin(space, {
     fnIndex,
-    data: toPositional(provider.build(settings, fileData), paramNames, provider.api),
+    data: toPositional(provider.build(settings, fileData), specs, provider.api, provider.lenient),
     sessionHash,
     token,
   });
@@ -388,6 +475,15 @@ function showResult({ videoUrl, provider, seed, elapsed, duration, steps }) {
   $("reuseBtn").hidden = false;
 }
 
+function localServerHint() {
+  if ($("customUrl").value.trim()) return "";
+  if (state.watchdog && state.watchdog.healthy) return "";
+  return (
+    " Server GPU milikmu juga belum terhubung: jalankan `python local/serve.py` di PC-mu lalu muat ulang" +
+    " halaman ini — generasi akan memakai GPU-mu sendiri tanpa kuota Hugging Face."
+  );
+}
+
 function showError(message) {
   $("errorBox").hidden = false;
   $("errorText").textContent = message;
@@ -482,15 +578,25 @@ function renderGallery() {
 
 /* ---------------- form ---------------- */
 function readSettings() {
+  const eco = $("ecoMode").checked;
+  const noToken = $("noToken").checked;
+  const rawDuration = Number($("duration").value);
+  const rawSteps = Number($("steps").value);
   return {
     prompt: $("prompt").value.trim(),
     negative: $("negative").value.trim(),
-    duration: Number($("duration").value),
-    steps: Number($("steps").value),
+    duration: eco ? Math.min(rawDuration, 2) : rawDuration,
+    steps: eco ? Math.min(rawSteps, 4) : rawSteps,
+    rawDuration,
+    rawSteps,
+    eco,
+    noToken,
     seed: Number($("seed").value || -1),
     guidance: Number($("guidance").value || 1),
     provider: $("provider").value,
-    token: $("hfToken").value.trim(),
+    customUrl: $("customUrl").value.trim().replace(/\/+$/, ""),
+    customApi: $("customApi").value.trim() || "/generate_video",
+    token: noToken ? "" : $("hfToken").value.trim(),
   };
 }
 
@@ -498,13 +604,46 @@ function applySettings(settings) {
   if (!settings) return;
   $("prompt").value = settings.prompt ?? "";
   $("negative").value = settings.negative ?? "";
-  $("duration").value = settings.duration ?? 3.5;
-  $("steps").value = settings.steps ?? 6;
+  $("duration").value = settings.rawDuration ?? settings.duration ?? 3.5;
+  $("steps").value = settings.rawSteps ?? settings.steps ?? 6;
   $("seed").value = settings.seed ?? -1;
   $("guidance").value = settings.guidance ?? 1;
   if (settings.provider) $("provider").value = settings.provider;
+  if (typeof settings.eco === "boolean") $("ecoMode").checked = settings.eco;
+  if (typeof settings.noToken === "boolean") $("noToken").checked = settings.noToken;
+  if (typeof settings.customUrl === "string") $("customUrl").value = settings.customUrl;
+  if (typeof settings.customApi === "string") $("customApi").value = settings.customApi;
   syncOutputs();
   updateCount();
+}
+
+async function loadWatchdogStatus() {
+  try {
+    const response = await fetch("./status.json", { cache: "no-store" });
+    if (!response.ok) return;
+    const status = await response.json();
+    state.watchdog = status;
+    const source = localStorage.getItem("motion-studio-web:endpoint-source");
+    if (status.healthy && status.endpoint && source !== "user") {
+      $("customUrl").value = status.endpoint;
+      if (status.api) $("customApi").value = status.api;
+      localStorage.setItem("motion-studio-web:endpoint-source", "status");
+    }
+    renderWatchdogNote(status);
+  } catch {
+    /* status.json opsional */
+  }
+}
+
+function renderWatchdogNote(status) {
+  const note = $("watchdogNote");
+  if (!note || !status) return;
+  const when = status.checked_at ? `${status.checked_at.replace("T", " ").replace("Z", " UTC")}` : "";
+  note.hidden = false;
+  note.textContent = status.healthy
+    ? `Watchdog: endpoint aktif, terakhir dicek ${when}.`
+    : `Watchdog: endpoint dilaporkan mati (${status.note || "tanpa detail"}), dicek ${when}.`;
+  note.dataset.health = status.healthy ? "ok" : "down";
 }
 
 function persist() {
@@ -536,8 +675,11 @@ function setFill(input) {
 }
 
 function syncOutputs() {
-  $("durationOut").textContent = `${Number($("duration").value).toFixed(1)} s`;
-  $("stepsOut").textContent = $("steps").value;
+  const eco = $("ecoMode").checked;
+  const duration = Number($("duration").value);
+  const steps = Number($("steps").value);
+  $("durationOut").textContent = eco ? `${Math.min(duration, 2).toFixed(1)} s` : `${duration.toFixed(1)} s`;
+  $("stepsOut").textContent = eco ? String(Math.min(steps, 4)) : String(steps);
   setFill($("duration"));
   setFill($("steps"));
 }
@@ -581,13 +723,30 @@ async function generate() {
   settings.seed = settings.seed >= 0 ? settings.seed : Math.floor(Math.random() * 2147483647);
   persist();
 
-  const order =
+  const custom = settings.customUrl
+    ? [
+        {
+          key: "custom",
+          label: "Endpoint sendiri",
+          space: settings.customUrl.replace(/^https?:\/\//, ""),
+          url: settings.customUrl,
+          api: settings.customApi,
+          maxDuration: 10,
+          lenient: true,
+          build: buildGeneric,
+        },
+      ]
+    : [];
+
+  const fallback =
     settings.provider === "auto"
       ? PROVIDERS
       : [
           PROVIDERS.find((p) => p.key === settings.provider),
           ...PROVIDERS.filter((p) => p.key !== settings.provider),
         ].filter(Boolean);
+  // Endpoint sendiri dicoba lebih dulu, provider publik tetap jadi cadangan.
+  const order = [...custom, ...fallback];
 
   setBusy(true);
   state.startedAt = Date.now();
@@ -599,9 +758,13 @@ async function generate() {
   let quotaDaily = false;
 
   for (const provider of order) {
+    const isCustom = provider.key === "custom";
+    // Token hanya dikirim ke Space Hugging Face; endpoint milik sendiri tidak perlu
+    // menerima kredensial pengguna.
+    const tokenAllowed = !isCustom || /\.hf\.space\/?$/.test(provider.url);
     const credentials = [];
-    if (settings.token) credentials.push(["token", settings.token]);
-    credentials.push(["anonim", ""]);
+    if (settings.token && tokenAllowed) credentials.push(["token", settings.token]);
+    credentials.push([isCustom ? "kustom" : "anonim", ""]);
 
     for (const [label, token] of credentials) {
       try {
@@ -654,12 +817,14 @@ async function generate() {
       showError(
         `Kuota GPU gratis untuk image-to-video sedang habis (token & anonim). Coba lagi dalam ${humanWait(
           wait
-        )}, atau isi token akun Hugging Face PRO di Pengaturan lanjutan untuk kuota harian yang jauh lebih besar.`
+        )}, atau isi token akun Hugging Face PRO di Pengaturan lanjutan untuk kuota harian yang jauh lebih besar.` +
+          localServerHint()
       );
     } else {
       showError(
         "Kuota GPU gratis untuk image-to-video sudah habis untuk hari ini (batas jumlah run ZeroGPU per IP). " +
-          "Isi token akun Hugging Face PRO di Pengaturan lanjutan untuk kuota yang jauh lebih besar, atau coba lagi besok."
+          "Isi token akun Hugging Face PRO di Pengaturan lanjutan untuk kuota yang jauh lebih besar, atau coba lagi besok." +
+          localServerHint()
       );
     }
   } else {
@@ -730,6 +895,7 @@ function init() {
 
   bindDropzone();
   restore();
+  loadWatchdogStatus();
   updateCount();
   syncOutputs();
   renderGallery();
@@ -748,6 +914,12 @@ function init() {
     area.focus();
   });
   ["duration", "steps"].forEach((id) => $(id).addEventListener("input", syncOutputs));
+  $("ecoMode").addEventListener("change", syncOutputs);
+  $("customUrl").addEventListener("input", () => {
+    const value = $("customUrl").value.trim();
+    if (value) localStorage.setItem("motion-studio-web:endpoint-source", "user");
+    else localStorage.removeItem("motion-studio-web:endpoint-source");
+  });
   $("seedRandom").addEventListener("click", () => {
     $("seed").value = Math.floor(Math.random() * 2147483647);
   });
