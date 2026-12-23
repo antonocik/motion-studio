@@ -1,0 +1,9 @@
+{
+  "endpoint": "https://uji-lokal-abc123.gradio.live",
+  "api": "/generate_video",
+  "healthy": true,
+  "checked_at": "2026-12-23T05:38:55Z",
+  "note": "PC lokal siap",
+  "failures": 0,
+  "source": "local-gpu"
+}
