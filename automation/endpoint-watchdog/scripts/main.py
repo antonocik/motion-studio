@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -14,6 +15,9 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
+URL_RE = re.compile(
+    r"https://[A-Za-z0-9.\-]+(?:\.gradio\.live|\.hf\.space|\.ngrok\.io|\.trycloudflare\.com)(?:[^\s\"']*)?"
+)
 HEALTH_TIMEOUT = 25
 RESTART_GRACE = 600  # detik menunggu endpoint pulih setelah restart
 POLL_INTERVAL = 20
@@ -151,15 +155,22 @@ def restart_space(space_id: str) -> str:
         return f"restart Space {space_id} gagal: {exc}"
 
 
-def restart_command(command: str) -> str:
+def restart_command(command: str) -> tuple[str, str | None]:
+    """Jalankan perintah restart dan ambil URL baru bila dicetak (mis. tautan gradio.live)."""
     try:
         result = subprocess.run(  # noqa: S602 - perintah berasal dari konfigurasi pemilik automation
             command, shell=True, capture_output=True, text=True, timeout=300
         )
+        output = f"{result.stdout}\n{result.stderr}"
+        match = URL_RE.search(output)
+        new_url = match.group(0).rstrip("/.,") if match else None
         tail = (result.stdout or result.stderr or "").strip().splitlines()[-1:] or [""]
-        return f"restart_command keluar {result.returncode}: {tail[0][:160]}"
+        note = f"restart_command keluar {result.returncode}: {tail[0][:160]}"
+        if new_url:
+            note += f" | URL baru: {new_url}"
+        return note, new_url
     except Exception as exc:  # noqa: BLE001
-        return f"restart_command gagal: {exc}"
+        return f"restart_command gagal: {exc}", None
 
 
 def wait_until_healthy(endpoint: str, api_name: str, deadline: float) -> tuple[bool, str]:
@@ -214,12 +225,13 @@ def publish_status(repo: str, path: str, branch: str, status: dict, previous: di
 
 def main() -> int:
     config = load_config()
-    endpoint = (config.get("endpoint_url") or "").rstrip("/")
     api_name = config.get("api_name") or "/generate_video"
+    state = kv_get("state") or {}
+    # Endpoint dari state lebih baru daripada config setelah sebuah restart.
+    endpoint = (state.get("endpoint") or config.get("endpoint_url") or "").rstrip("/")
     if not endpoint:
         raise SystemExit("config.endpoint_url wajib diisi")
 
-    state = kv_get("state") or {}
     healthy, note = check_health(endpoint, api_name)
     print(f"cek {endpoint} -> {'sehat' if healthy else 'mati'} ({note})")
 
@@ -229,7 +241,10 @@ def main() -> int:
         command = (config.get("restart_command") or "").strip()
         restarted = False
         if command:
-            restart_note = restart_command(command)
+            restart_note, new_url = restart_command(command)
+            if new_url and new_url.rstrip("/") != endpoint:
+                endpoint = new_url.rstrip("/")
+                print(f"endpoint baru dari restart: {endpoint}")
             restarted = "keluar 0" in restart_note
         elif space_id:
             restart_note = restart_space(space_id)
@@ -260,7 +275,15 @@ def main() -> int:
     )
     print(publish_note)
 
-    state.update({"status": status, "last_run": status["checked_at"], "restart": restart_note, "publish": publish_note})
+    state.update(
+        {
+            "status": status,
+            "last_run": status["checked_at"],
+            "restart": restart_note,
+            "publish": publish_note,
+            "endpoint": endpoint,
+        }
+    )
     kv_set("state", state)
     fire_callback("COMPLETED")
     return 0
