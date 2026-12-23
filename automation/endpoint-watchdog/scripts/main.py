@@ -189,6 +189,20 @@ def restart_command(command: str) -> tuple[str, str | None]:
         return f"restart_command gagal: {exc}", None
 
 
+def probe_fallbacks(spaces: list[str], api_name: str) -> tuple[str, bool, str]:
+    """Periksa Space publik berurutan; kembalikan yang pertama hidup."""
+    notes = []
+    for space in spaces:
+        candidate = (space or "").strip().rstrip("/")
+        if not candidate:
+            continue
+        healthy, note = check_health(candidate, api_name)
+        notes.append(f"{candidate}: {note}")
+        if healthy:
+            return candidate, True, "ok"
+    return "", False, " | ".join(notes[-3:]) or "daftar fallback kosong"
+
+
 def wait_until_healthy(endpoint: str, api_name: str, deadline: float) -> tuple[bool, str]:
     note = "belum dicek"
     while time.time() < deadline:
@@ -254,15 +268,23 @@ def main() -> int:
     report_branch = config.get("report_branch") or "gh-pages"
 
     if not endpoint:
-        print("belum ada endpoint: status pemilik kosong dan endpoint_url tidak diisi")
+        print("belum ada endpoint dari PC pemilik, memeriksa Space publik")
+        fallbacks = config.get("fallback_spaces") or []
+        fallback_url, fallback_ok, fallback_note = probe_fallbacks(fallbacks, api_name)
+        print(f"fallback: {'hidup ' + fallback_url if fallback_ok else fallback_note}")
         report = {
             "checked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "endpoint": "",
-            "healthy": False,
-            "note": "endpoint belum pernah diterbitkan PC pemilik",
+            "endpoint": fallback_url,
+            "healthy": fallback_ok,
+            "source": "public-fallback" if fallback_ok else "none",
+            "note": (
+                "PC pemilik belum menerbitkan status.json; memakai Space publik yang hidup"
+                if fallback_ok
+                else "PC pemilik belum menerbitkan status.json dan tidak ada Space publik yang hidup"
+            ),
         }
         print(publish_report(report_repo, report_path, report_branch, report))
-        kv_set("state", {**state, "last_run": report["checked_at"]})
+        kv_set("state", {**state, "last_run": report["checked_at"], "fallback": report})
         fire_callback("COMPLETED")
         return 0
 
@@ -299,6 +321,7 @@ def main() -> int:
         "restart": restart_note,
         "consecutive_failures": 0 if healthy else int(state.get("consecutive_failures", 0)) + 1,
         "owner_status_checked_at": (published or {}).get("checked_at", ""),
+        "source": "owner",
     }
 
     print(publish_report(report_repo, report_path, report_branch, report))

@@ -52,6 +52,14 @@
           "type": "string",
           "default": "gh-pages",
           "description": "Branch yang dilayani GitHub Pages"
+        },
+        "fallback_spaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Space publik yang diperiksa bila PC pemilik belum menerbitkan status; yang hidup dilaporkan dan dijaga tetap hangat"
         }
       }
     },
