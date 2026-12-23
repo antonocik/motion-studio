@@ -1,6 +1,10 @@
-"""Watchdog endpoint image-to-video: cek kesehatan, restart bila mati, terbitkan status.
+"""Watchdog endpoint image-to-video: cek kesehatan, restart bila mati, tulis laporan.
 
-Dijalankan oleh automation OpenHands dengan cron. Tanpa LLM: hanya HTTP + subprocess.
+Dijalankan automation OpenHands dengan cron. Tanpa LLM: hanya HTTP + subprocess.
+
+Pembagian peran: PC pemilik menerbitkan `status.json` (URL yang sedang hidup),
+watchdog ini hanya membaca berkas itu dan menulis `watchdog.json`, sehingga
+keduanya tidak saling menimpa.
 """
 from __future__ import annotations
 
@@ -18,8 +22,9 @@ from datetime import datetime, timezone
 URL_RE = re.compile(
     r"https://[A-Za-z0-9.\-]+(?:\.gradio\.live|\.hf\.space|\.ngrok\.io|\.trycloudflare\.com)(?:[^\s\"']*)?"
 )
+DEFAULT_STATUS_URL = "https://antonocik.github.io/motion-studio/status.json"
 HEALTH_TIMEOUT = 25
-RESTART_GRACE = 600  # detik menunggu endpoint pulih setelah restart
+RESTART_GRACE = 600
 POLL_INTERVAL = 20
 
 
@@ -112,12 +117,22 @@ def load_config() -> dict:
 
 
 def http_json(url: str, token: str | None = None, timeout: int = HEALTH_TIMEOUT):
-    headers = {"User-Agent": "motion-studio-watchdog/1.0"}
+    headers = {"User-Agent": "motion-studio-watchdog/1.0", "Cache-Control": "no-cache"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     request = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(request, timeout=timeout) as response:
         return json.loads(response.read().decode())
+
+
+def read_published_status(status_url: str) -> dict | None:
+    if not status_url:
+        return None
+    try:
+        return http_json(status_url, timeout=20)
+    except Exception as exc:  # noqa: BLE001
+        print(f"status pemilik tidak terbaca: {exc}")
+        return None
 
 
 def check_health(endpoint: str, api_name: str) -> tuple[bool, str]:
@@ -129,7 +144,8 @@ def check_health(endpoint: str, api_name: str) -> tuple[bool, str]:
 
     endpoints = info.get("named_endpoints") or {}
     if api_name not in endpoints:
-        return False, f"endpoint {api_name} tidak ada (tersedia: {', '.join(sorted(endpoints)[:3]) or 'kosong'})"
+        available = ", ".join(sorted(endpoints)[:3]) or "kosong"
+        return False, f"endpoint {api_name} tidak ada (tersedia: {available})"
 
     try:
         http_json(f"{endpoint}/config")
@@ -138,10 +154,10 @@ def check_health(endpoint: str, api_name: str) -> tuple[bool, str]:
     return True, "ok"
 
 
-def restart_space(space_id: str) -> str:
+def restart_space(space_id: str) -> tuple[str, None]:
     token = get_secret("HF_TOKEN")
     if not token:
-        return "HF_TOKEN tidak tersedia, restart Space dilewati"
+        return "HF_TOKEN tidak tersedia, restart Space dilewati", None
     request = urllib.request.Request(
         f"https://huggingface.co/api/spaces/{space_id}/restart",
         data=b"",
@@ -150,9 +166,9 @@ def restart_space(space_id: str) -> str:
     )
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
-            return f"restart Space {space_id}: HTTP {response.status}"
+            return f"restart Space {space_id}: HTTP {response.status}", None
     except Exception as exc:  # noqa: BLE001
-        return f"restart Space {space_id} gagal: {exc}"
+        return f"restart Space {space_id} gagal: {exc}", None
 
 
 def restart_command(command: str) -> tuple[str, str | None]:
@@ -174,21 +190,19 @@ def restart_command(command: str) -> tuple[str, str | None]:
 
 
 def wait_until_healthy(endpoint: str, api_name: str, deadline: float) -> tuple[bool, str]:
+    note = "belum dicek"
     while time.time() < deadline:
         healthy, note = check_health(endpoint, api_name)
         if healthy:
             return True, note
         time.sleep(POLL_INTERVAL)
-    return False, "tidak pulih dalam masa tunggu"
+    return False, note
 
 
-def publish_status(repo: str, path: str, branch: str, status: dict, previous: dict | None) -> str:
-    if previous and previous.get("healthy") == status.get("healthy") and previous.get("endpoint") == status.get("endpoint"):
-        return "status tidak berubah, publikasi dilewati"
-
+def publish_report(repo: str, path: str, branch: str, report: dict) -> str:
     token = get_secret("GITHUB_TOKEN")
     if not token:
-        return "GITHUB_TOKEN tidak tersedia, publikasi dilewati"
+        return "GITHUB_TOKEN tidak tersedia, laporan dilewati"
 
     api = f"https://api.github.com/repos/{repo}/contents/{path}?ref={branch}"
     headers = {
@@ -199,16 +213,15 @@ def publish_status(repo: str, path: str, branch: str, status: dict, previous: di
 
     sha = None
     try:
-        current = http_json(api, token=token, timeout=20)
-        sha = current.get("sha")
+        sha = http_json(api, token=token, timeout=20).get("sha")
     except urllib.error.HTTPError as exc:
         if exc.code != 404:
-            return f"baca status lama gagal: {exc}"
+            return f"baca laporan lama gagal: {exc}"
 
     body = {
         "branch": branch,
-        "message": f"chore(status): endpoint {'sehat' if status.get('healthy') else 'mati'}",
-        "content": base64.b64encode((json.dumps(status, indent=2, ensure_ascii=False) + "\n").encode()).decode(),
+        "message": f"chore(watchdog): endpoint {'sehat' if report.get('healthy') else 'bermasalah'}",
+        "content": base64.b64encode((json.dumps(report, indent=2, ensure_ascii=False) + "\n").encode()).decode(),
     }
     if sha:
         body["sha"] = sha
@@ -218,27 +231,48 @@ def publish_status(repo: str, path: str, branch: str, status: dict, previous: di
     )
     try:
         with urllib.request.urlopen(request, timeout=30) as response:
-            return f"status diterbitkan: HTTP {response.status}"
+            return f"laporan terbit: HTTP {response.status}"
     except Exception as exc:  # noqa: BLE001
-        return f"publikasi status gagal: {exc}"
+        return f"laporan gagal terbit: {exc}"
 
 
 def main() -> int:
     config = load_config()
     api_name = config.get("api_name") or "/generate_video"
     state = kv_get("state") or {}
-    # Endpoint dari state lebih baru daripada config setelah sebuah restart.
-    endpoint = (state.get("endpoint") or config.get("endpoint_url") or "").rstrip("/")
+
+    published = read_published_status(config.get("status_url") or DEFAULT_STATUS_URL)
+    endpoint = (config.get("endpoint_url") or "").strip()
+    if not endpoint and published:
+        endpoint = (published.get("endpoint") or "").strip()
     if not endpoint:
-        raise SystemExit("config.endpoint_url wajib diisi")
+        endpoint = (state.get("endpoint") or "").strip()
+    endpoint = endpoint.rstrip("/")
+
+    report_repo = config.get("report_repo") or "antonocik/motion-studio"
+    report_path = config.get("report_path") or "watchdog.json"
+    report_branch = config.get("report_branch") or "gh-pages"
+
+    if not endpoint:
+        print("belum ada endpoint: status pemilik kosong dan endpoint_url tidak diisi")
+        report = {
+            "checked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "endpoint": "",
+            "healthy": False,
+            "note": "endpoint belum pernah diterbitkan PC pemilik",
+        }
+        print(publish_report(report_repo, report_path, report_branch, report))
+        kv_set("state", {**state, "last_run": report["checked_at"]})
+        fire_callback("COMPLETED")
+        return 0
 
     healthy, note = check_health(endpoint, api_name)
     print(f"cek {endpoint} -> {'sehat' if healthy else 'mati'} ({note})")
 
     restart_note = ""
     if not healthy:
-        space_id = (config.get("hf_space_id") or "").strip()
         command = (config.get("restart_command") or "").strip()
+        space_id = (config.get("hf_space_id") or "").strip()
         restarted = False
         if command:
             restart_note, new_url = restart_command(command)
@@ -247,7 +281,7 @@ def main() -> int:
                 print(f"endpoint baru dari restart: {endpoint}")
             restarted = "keluar 0" in restart_note
         elif space_id:
-            restart_note = restart_space(space_id)
+            restart_note, _ = restart_space(space_id)
             restarted = "HTTP 2" in restart_note
         else:
             restart_note = "tidak ada target restart yang dikonfigurasi"
@@ -257,34 +291,27 @@ def main() -> int:
             healthy, note = wait_until_healthy(endpoint, api_name, time.time() + RESTART_GRACE)
             print(f"setelah restart: {'sehat' if healthy else 'masih mati'} ({note})")
 
-    status = {
-        "endpoint": endpoint,
-        "api": api_name,
-        "healthy": healthy,
+    report = {
         "checked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "note": note if healthy else f"{note}{' | ' + restart_note if restart_note else ''}",
-        "failures": 0 if healthy else int(state.get("failures", 0)) + 1,
+        "endpoint": endpoint,
+        "healthy": healthy,
+        "note": note if healthy else f"{note} | {restart_note}".strip(" |"),
+        "restart": restart_note,
+        "consecutive_failures": 0 if healthy else int(state.get("consecutive_failures", 0)) + 1,
+        "owner_status_checked_at": (published or {}).get("checked_at", ""),
     }
 
-    publish_note = publish_status(
-        config.get("status_repo") or "antonocik/motion-studio",
-        config.get("status_path") or "status.json",
-        config.get("status_branch") or "gh-pages",
-        status,
-        state.get("status"),
-    )
-    print(publish_note)
+    print(publish_report(report_repo, report_path, report_branch, report))
 
-    state.update(
+    kv_set(
+        "state",
         {
-            "status": status,
-            "last_run": status["checked_at"],
-            "restart": restart_note,
-            "publish": publish_note,
             "endpoint": endpoint,
-        }
+            "last_run": report["checked_at"],
+            "consecutive_failures": report["consecutive_failures"],
+            "last_restart": restart_note or state.get("last_restart", ""),
+        },
     )
-    kv_set("state", state)
     fire_callback("COMPLETED")
     return 0
 
