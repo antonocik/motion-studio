@@ -157,6 +157,14 @@ Kuota ZeroGPU dihitung per akun/IP dan berlaku lintas semua Space ZeroGPU. Mengg
 Space publik tidak menambah jatah. Hanya GPU milik sendiri (atau GPU gratis notebook)
 yang benar-benar tanpa batas.
 
+## Mode tanpa kuota: gerak kamera
+
+Bila semua provider AI gagal (kuota ZeroGPU habis) kotak error menampilkan tombol
+**Buat gerak kamera (tanpa kuota)**. Klip 2–5 detik dirender di browser dari
+gambarmu sendiri: canvas + `MediaRecorder`, arah gerak mengikuti kata kunci prompt
+(dolly in/out, pan kiri/kanan, drone, plus ayunan untuk ombak/angin/hujan).
+Hasilnya bukan difusi AI, tapi selalu tersedia tanpa server dan tanpa kuota.
+
 ## Menjalankan model di PC sendiri (tanpa kuota)
 
 `local/serve.py` menjalankan LTX-Video di GPU-mu, membuka tunnel `gradio.live`,

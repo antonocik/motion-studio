@@ -455,7 +455,7 @@ function renderStatus(message, provider, credential) {
   }
 }
 
-function showResult({ videoUrl, provider, seed, elapsed, duration, steps }) {
+function showResult({ videoUrl, provider, seed, elapsed, duration, steps, mime }) {
   const video = $("resultVideo");
   video.src = videoUrl;
   video.hidden = false;
@@ -466,11 +466,15 @@ function showResult({ videoUrl, provider, seed, elapsed, duration, steps }) {
   $("metaStrip").hidden = false;
   $("metaModel").textContent = provider.label;
   $("metaSeed").textContent = `seed ${seed}`;
-  $("metaDuration").textContent = `${duration.toFixed(1)} s · ${steps} langkah`;
+  $("metaDuration").textContent =
+    typeof steps === "string" ? steps : `${duration.toFixed(1)} s · ${steps} langkah`;
   $("metaElapsed").textContent = `${elapsed.toFixed(1)} s proses`;
 
   const download = $("downloadBtn");
   download.href = videoUrl;
+  const fromMime = /mp4/i.test(mime || "") ? "mp4" : /webm/i.test(mime || "") ? "webm" : null;
+  const extension = fromMime || /\.(webm|mp4)(?:$|\?)/i.exec(videoUrl)?.[1] || "mp4";
+  download.setAttribute("download", `motion-studio-${Date.now()}.${extension}`);
   download.hidden = false;
   $("reuseBtn").hidden = false;
 }
@@ -833,6 +837,155 @@ async function generate() {
   toast("Generasi gagal. Lihat detail di panel hasil.", "error");
 }
 
+
+/* ---------------- klip gerak kamera (tanpa kuota, tanpa server) ---------------- */
+const MOTION_RULES = [
+  { kind: "zoomIn", test: /(dolly in|zoom in|push in|mendekat|maju|dekat)/i },
+  { kind: "zoomOut", test: /(dolly out|zoom out|pull back|menjauh|menjauh|keluar)/i },
+  { kind: "panRight", test: /(pan( ke)? kanan|geser kanan|drone kanan)/i },
+  { kind: "panLeft", test: /(pan( ke)? kiri|geser kiri|drone kiri)/i },
+  { kind: "drone", test: /(drone|aerial|udara|naik|menanjak|atas)/i },
+];
+
+function pickMotion(prompt) {
+  const sway = /(ombak|gelombang|angin|hujan|air|daun|gemetar|shake)/i.test(prompt);
+  const rule = MOTION_RULES.find((item) => item.test.test(prompt));
+  return { kind: rule ? rule.kind : "zoomIn", sway };
+}
+
+function drawMotionFrame(ctx, image, motion, t, width, height) {
+  const sourceWidth = image.naturalWidth || image.width;
+  const sourceHeight = image.naturalHeight || image.height;
+  const base = Math.max(width / sourceWidth, height / sourceHeight);
+  const eased = t * t * (3 - 2 * t);
+  let zoom = 1;
+  let shiftX = 0;
+  let shiftY = 0;
+
+  switch (motion.kind) {
+    case "zoomOut":
+      zoom = 1.16 - 0.16 * eased;
+      break;
+    case "panRight":
+      zoom = 1.08;
+      shiftX = -0.04 + 0.08 * eased;
+      break;
+    case "panLeft":
+      zoom = 1.08;
+      shiftX = 0.04 - 0.08 * eased;
+      break;
+    case "drone":
+      zoom = 1.12 - 0.06 * eased;
+      shiftY = 0.05 - 0.1 * eased;
+      break;
+    default:
+      zoom = 1 + 0.16 * eased;
+      shiftX = -0.01 + 0.02 * eased;
+  }
+
+  if (motion.sway) {
+    shiftX += 0.012 * Math.sin(t * Math.PI * 4);
+    shiftY += 0.006 * Math.cos(t * Math.PI * 3);
+  }
+
+  const scale = base * zoom;
+  const drawWidth = sourceWidth * scale;
+  const drawHeight = sourceHeight * scale;
+  const offsetX = (width - drawWidth) / 2 + shiftX * width;
+  const offsetY = (height - drawHeight) / 2 + shiftY * height;
+  ctx.clearRect(0, 0, width, height);
+  ctx.drawImage(image, offsetX, offsetY, drawWidth, drawHeight);
+}
+
+function recorderMimeType() {
+  const candidates = [
+    "video/mp4;codecs=avc1.42E01E",
+    "video/mp4",
+    "video/webm;codecs=vp9",
+    "video/webm",
+  ];
+  return candidates.find((type) => window.MediaRecorder?.isTypeSupported?.(type)) || "";
+}
+
+async function renderMotionClip(imageElement, prompt, seconds) {
+  const width = 960;
+  const height = 540;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d");
+  const image = new Image();
+  image.src = imageElement.src;
+  await image.decode();
+
+  const motion = pickMotion(prompt);
+  const stream = canvas.captureStream(30);
+  const mimeType = recorderMimeType();
+  const recorder = new MediaRecorder(stream, {
+    ...(mimeType ? { mimeType } : {}),
+    videoBitsPerSecond: 6_000_000,
+  });
+  const chunks = [];
+  recorder.ondataavailable = (event) => {
+    if (event.data.size) chunks.push(event.data);
+  };
+  const finished = new Promise((resolve) => {
+    recorder.onstop = () => resolve(new Blob(chunks, { type: mimeType || "video/webm" }));
+  });
+
+  recorder.start();
+  await new Promise((resolve) => {
+    const startedAt = performance.now();
+    function frame(now) {
+      const progress = Math.min((now - startedAt) / 1000 / seconds, 1);
+      drawMotionFrame(ctx, image, motion, progress, width, height);
+      if (progress < 1) requestAnimationFrame(frame);
+      else resolve();
+    }
+    requestAnimationFrame(frame);
+  });
+  recorder.stop();
+  stream.getTracks().forEach((track) => track.stop());
+  return finished;
+}
+
+async function makeMotionClip() {
+  if (!state.file) {
+    toast("Muat gambar dulu sebelum membuat klip.", "error");
+    return;
+  }
+  const seconds = Math.max(2, Math.min(readSettings().duration || 4, 5));
+  const prompt = $("prompt").value.trim();
+  $("errorBox").hidden = true;
+  setBusy(true);
+  showOverlay("Merender gerak kamera", "Dirender di browser, tanpa GPU");
+  const startedAt = Date.now();
+
+  try {
+    const blob = await renderMotionClip($("preview"), prompt, seconds);
+    const entry = {
+      videoUrl: URL.createObjectURL(blob),
+      provider: { label: "Gerak kamera (lokal)" },
+      seed: "—",
+      elapsed: (Date.now() - startedAt) / 1000,
+      duration: seconds,
+      steps: `${seconds.toFixed(1)} s · gerak kamera`,
+      mime: blob.type,
+      prompt,
+      settings: readSettings(),
+    };
+    hideOverlay();
+    showResult(entry);
+    addToGallery(entry);
+    toast("Klip gerak kamera siap. Bisa diunduh.", "ok");
+  } catch (error) {
+    hideOverlay();
+    showError(`Gagal merender klip gerak kamera: ${error.message}`);
+  } finally {
+    setBusy(false);
+  }
+}
+
 /* ---------------- events ---------------- */
 function bindDropzone() {
   const zone = $("dropzone");
@@ -901,6 +1054,7 @@ function init() {
   renderGallery();
 
   $("sampleBtn").addEventListener("click", loadSample);
+  $("motionBtn").addEventListener("click", makeMotionClip);
   $("prompt").addEventListener("input", updateCount);
   $("prompt").addEventListener("keydown", (event) => {
     if ((event.metaKey || event.ctrlKey) && event.key === "Enter") generate();
