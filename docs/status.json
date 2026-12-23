@@ -1,0 +1,8 @@
+{
+  "endpoint": "https://saravutw-wan2-2-i2v-lightning-4-8step-custom.hf.space",
+  "api": "/generate_video",
+  "healthy": true,
+  "checked_at": "2026-12-23T05:23:05Z",
+  "note": "ok",
+  "failures": 0
+}
