@@ -475,6 +475,15 @@ function showResult({ videoUrl, provider, seed, elapsed, duration, steps }) {
   $("reuseBtn").hidden = false;
 }
 
+function localServerHint() {
+  if ($("customUrl").value.trim()) return "";
+  if (state.watchdog && state.watchdog.healthy) return "";
+  return (
+    " Server GPU milikmu juga belum terhubung: jalankan `python local/serve.py` di PC-mu lalu muat ulang" +
+    " halaman ini — generasi akan memakai GPU-mu sendiri tanpa kuota Hugging Face."
+  );
+}
+
 function showError(message) {
   $("errorBox").hidden = false;
   $("errorText").textContent = message;
@@ -808,12 +817,14 @@ async function generate() {
       showError(
         `Kuota GPU gratis untuk image-to-video sedang habis (token & anonim). Coba lagi dalam ${humanWait(
           wait
-        )}, atau isi token akun Hugging Face PRO di Pengaturan lanjutan untuk kuota harian yang jauh lebih besar.`
+        )}, atau isi token akun Hugging Face PRO di Pengaturan lanjutan untuk kuota harian yang jauh lebih besar.` +
+          localServerHint()
       );
     } else {
       showError(
         "Kuota GPU gratis untuk image-to-video sudah habis untuk hari ini (batas jumlah run ZeroGPU per IP). " +
-          "Isi token akun Hugging Face PRO di Pengaturan lanjutan untuk kuota yang jauh lebih besar, atau coba lagi besok."
+          "Isi token akun Hugging Face PRO di Pengaturan lanjutan untuk kuota yang jauh lebih besar, atau coba lagi besok." +
+          localServerHint()
       );
     }
   } else {
