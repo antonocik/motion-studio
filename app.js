@@ -251,13 +251,38 @@ function coerceValue(value, spec) {
   return value;
 }
 
-function toPositional(params, specs, apiName) {
+function toPositional(params, specs, apiName, lenient = false) {
   const known = specs.map((spec) => spec.name);
   const unknown = Object.keys(params).filter((key) => !known.includes(key));
-  if (unknown.length) {
+  if (unknown.length && !lenient) {
     throw new Error(`Parameter ${unknown.join(", ")} tidak dikenal oleh ${apiName}.`);
   }
   return specs.map((spec) => coerceValue(spec.name in params ? params[spec.name] : null, spec));
+}
+
+function buildGeneric(settings, file) {
+  const frames = Math.max(9, Math.round((settings.duration * 24) / 8) * 8 + 1);
+  return {
+    input_image: file,
+    image: file,
+    init_image: file,
+    first_frame: file,
+    prompt: settings.prompt,
+    negative_prompt: settings.negative,
+    steps: settings.steps,
+    num_inference_steps: settings.steps,
+    duration_seconds: settings.duration,
+    num_frames: frames,
+    video_length: frames,
+    fps: 24,
+    width: 704,
+    height: 480,
+    seed: Math.max(0, settings.seed),
+    randomize_seed: settings.seed < 0,
+    guidance_scale: settings.guidance,
+    guidance: settings.guidance,
+    video_component: true,
+  };
 }
 
 async function uploadImage(space, file, token) {
@@ -334,7 +359,7 @@ async function submitOnce(provider, settings, file, onStatus) {
   const sessionHash = randId();
   const eventId = await queueJoin(space, {
     fnIndex,
-    data: toPositional(provider.build(settings, fileData), specs, provider.api),
+    data: toPositional(provider.build(settings, fileData), specs, provider.api, provider.lenient),
     sessionHash,
     token,
   });
@@ -560,6 +585,8 @@ function readSettings() {
     seed: Number($("seed").value || -1),
     guidance: Number($("guidance").value || 1),
     provider: $("provider").value,
+    customUrl: $("customUrl").value.trim().replace(/\/+$/, ""),
+    customApi: $("customApi").value.trim() || "/generate_video",
     token: noToken ? "" : $("hfToken").value.trim(),
   };
 }
@@ -575,6 +602,8 @@ function applySettings(settings) {
   if (settings.provider) $("provider").value = settings.provider;
   if (typeof settings.eco === "boolean") $("ecoMode").checked = settings.eco;
   if (typeof settings.noToken === "boolean") $("noToken").checked = settings.noToken;
+  if (typeof settings.customUrl === "string") $("customUrl").value = settings.customUrl;
+  if (typeof settings.customApi === "string") $("customApi").value = settings.customApi;
   syncOutputs();
   updateCount();
 }
@@ -656,8 +685,24 @@ async function generate() {
   settings.seed = settings.seed >= 0 ? settings.seed : Math.floor(Math.random() * 2147483647);
   persist();
 
-  const order =
-    settings.provider === "auto"
+  const custom = settings.customUrl
+    ? [
+        {
+          key: "custom",
+          label: "Endpoint sendiri",
+          space: settings.customUrl.replace(/^https?:\/\//, ""),
+          url: settings.customUrl,
+          api: settings.customApi,
+          maxDuration: 10,
+          lenient: true,
+          build: buildGeneric,
+        },
+      ]
+    : [];
+
+  const order = custom.length
+    ? custom
+    : settings.provider === "auto"
       ? PROVIDERS
       : [
           PROVIDERS.find((p) => p.key === settings.provider),
@@ -675,8 +720,11 @@ async function generate() {
 
   for (const provider of order) {
     const credentials = [];
-    if (settings.token) credentials.push(["token", settings.token]);
-    credentials.push(["anonim", ""]);
+    if (custom.length) credentials.push(["kustom", ""]);
+    else {
+      if (settings.token) credentials.push(["token", settings.token]);
+      credentials.push(["anonim", ""]);
+    }
 
     for (const [label, token] of credentials) {
       try {

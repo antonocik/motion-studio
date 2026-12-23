@@ -11,7 +11,7 @@
       href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css?v=4" />
+    <link rel="stylesheet" href="./styles.css?v=5" />
   </head>
   <body>
     <div class="aurora" aria-hidden="true">
@@ -153,10 +153,22 @@
                 token habis, sakelar ini membuat aplikasi mencoba jatah anonim.
               </p>
             </div>
+            <div class="field">
+              <label for="customUrl">Endpoint Gradio milik sendiri (opsional)</label>
+              <input type="url" id="customUrl" placeholder="https://xxxxx.gradio.live" />
+              <div class="seed-row">
+                <input type="text" id="customApi" placeholder="/generate_video" aria-label="Nama API" />
+              </div>
+              <p class="field__note">
+                Isi URL Gradio milikmu — misalnya dari notebook gratis di Kaggle/Colab atau server di
+                komputermu. Bila diisi, semua generasi diarahkan ke sana dan <strong>kuota Hugging Face
+                tidak dipakai sama sekali</strong>. Batasnya hanya kemampuan mesinmu sendiri. Kosongkan
+                untuk kembali memakai Space publik.
+              </p>
+            </div>
             <p class="field__note">
               Batas kuota GPU ditetapkan oleh Hugging Face per akun/IP dan tidak bisa dilewati dari
-              aplikasi ini. Untuk tanpa batas sepenuhnya, jalankan mode server di mesin sendiri atau
-              pakai langganan PRO.
+              aplikasi ini. Untuk tanpa batas sepenuhnya, pakai endpoint sendiri di atas.
             </p>
           </div>
         </details>
@@ -230,6 +242,6 @@
 
     <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 
-    <script type="module" src="./app.js?v=4"></script>
+    <script type="module" src="./app.js?v=5"></script>
   </body>
 </html>
