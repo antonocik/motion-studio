@@ -608,6 +608,35 @@ function applySettings(settings) {
   updateCount();
 }
 
+async function loadWatchdogStatus() {
+  try {
+    const response = await fetch("./status.json", { cache: "no-store" });
+    if (!response.ok) return;
+    const status = await response.json();
+    state.watchdog = status;
+    const source = localStorage.getItem("motion-studio-web:endpoint-source");
+    if (status.healthy && status.endpoint && source !== "user") {
+      $("customUrl").value = status.endpoint;
+      if (status.api) $("customApi").value = status.api;
+      localStorage.setItem("motion-studio-web:endpoint-source", "status");
+    }
+    renderWatchdogNote(status);
+  } catch {
+    /* status.json opsional */
+  }
+}
+
+function renderWatchdogNote(status) {
+  const note = $("watchdogNote");
+  if (!note || !status) return;
+  const when = status.checked_at ? `${status.checked_at.replace("T", " ").replace("Z", " UTC")}` : "";
+  note.hidden = false;
+  note.textContent = status.healthy
+    ? `Watchdog: endpoint aktif, terakhir dicek ${when}.`
+    : `Watchdog: endpoint dilaporkan mati (${status.note || "tanpa detail"}), dicek ${when}.`;
+  note.dataset.health = status.healthy ? "ok" : "down";
+}
+
 function persist() {
   const { token, ...rest } = readSettings();
   localStorage.setItem("motion-studio-web:settings", JSON.stringify(rest));
@@ -720,11 +749,11 @@ async function generate() {
 
   for (const provider of order) {
     const credentials = [];
-    if (custom.length) credentials.push(["kustom", ""]);
-    else {
-      if (settings.token) credentials.push(["token", settings.token]);
-      credentials.push(["anonim", ""]);
-    }
+    // Token hanya dikirim ke Space Hugging Face; endpoint milik sendiri tidak perlu
+    // menerima kredensial pengguna.
+    const tokenAllowed = !custom.length || /\.hf\.space\/?$/.test(settings.customUrl);
+    if (settings.token && tokenAllowed) credentials.push(["token", settings.token]);
+    credentials.push([custom.length ? "kustom" : "anonim", ""]);
 
     for (const [label, token] of credentials) {
       try {
@@ -853,6 +882,7 @@ function init() {
 
   bindDropzone();
   restore();
+  loadWatchdogStatus();
   updateCount();
   syncOutputs();
   renderGallery();
@@ -872,6 +902,11 @@ function init() {
   });
   ["duration", "steps"].forEach((id) => $(id).addEventListener("input", syncOutputs));
   $("ecoMode").addEventListener("change", syncOutputs);
+  $("customUrl").addEventListener("input", () => {
+    const value = $("customUrl").value.trim();
+    if (value) localStorage.setItem("motion-studio-web:endpoint-source", "user");
+    else localStorage.removeItem("motion-studio-web:endpoint-source");
+  });
   $("seedRandom").addEventListener("click", () => {
     $("seed").value = Math.floor(Math.random() * 2147483647);
   });

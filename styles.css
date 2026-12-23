@@ -920,3 +920,16 @@ input[type="range"]::-moz-range-thumb {
   accent-color: #6ee7b7;
   cursor: pointer;
 }
+
+.field__note[data-health] {
+  margin-top: 0.3rem;
+  font-weight: 600;
+}
+
+.field__note[data-health="ok"] {
+  color: #6ee7b7;
+}
+
+.field__note[data-health="down"] {
+  color: #fca5a5;
+}
