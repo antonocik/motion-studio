@@ -14,100 +14,116 @@ function authHeaders(token) {
   return token ? { Authorization: `Bearer ${token}` } : {};
 }
 
-const PROVIDERS = [
+const FAL_QUEUE = "https://queue.fal.run";
+
+// Model fal.ai yang dipakai. Semuanya memakai protokol queue yang sama; yang
+// berbeda hanya nama field gambar dan dukungan negative prompt.
+const FAL_MODELS = [
   {
-    key: "wan-upsampler",
-    label: "Wan 2.2 I2V (Upsampler)",
-    space: "Upsampler/wan-2-2-14b-image-to-video",
-    url: "https://upsampler-wan-2-2-14b-image-to-video.hf.space",
-    api: "/generate_video",
-    maxDuration: 5,
-    build: (s, file) => ({
-      input_image: file,
-      prompt: s.prompt,
-      steps: s.steps,
-      negative_prompt: s.negative,
-      duration_seconds: Math.min(s.duration, 5),
-      guidance_scale: s.guidance,
-      guidance_scale_2: 1,
-      seed: Math.max(0, s.seed),
-      randomize_seed: s.seed < 0,
-      end_image: null,
-    }),
+    key: "happy-wan",
+    label: "HappyWan",
+    model: "alibaba/happy-wan/image-to-video",
+    imageField: "start_image_url",
+    negative: false,
   },
   {
-    key: "wan-lightning",
-    label: "Wan 2.2 Lightning",
-    space: "AST-1320/Wan-2.2-14B-Image-to-Video-Lightning",
-    url: "https://ast-1320-wan-2-2-14b-image-to-video-lightning.hf.space",
-    api: "/generate_video",
-    maxDuration: 5,
-    build: (s, file) => ({
-      input_image: file,
-      last_image: null,
-      prompt: s.prompt,
-      steps: s.steps,
-      negative_prompt: s.negative,
-      duration_seconds: Math.min(s.duration, 5),
-      guidance_scale: s.guidance,
-      guidance_scale_2: 1,
-      seed: Math.max(0, s.seed),
-      randomize_seed: s.seed < 0,
-      quality: 6,
-      scheduler: "UniPCMultistep",
-      flow_shift: 3,
-      frame_multiplier: 16,
-      safe_mode: true,
-      auto_lora_enabled: true,
-      video_component: true,
-    }),
+    key: "kling-v3-standard",
+    label: "Kling v3 Standard",
+    model: "fal-ai/kling-video/v3/standard/image-to-video",
+    imageField: "start_image_url",
+    negative: true,
   },
   {
-    key: "wan-a14b-lightning",
-    label: "Wan 2.2 I2V A14B · Lightning",
-    space: "Saravutw/WAN2.2_I2V_LIGHTNING_4-8step_custom",
-    url: "https://saravutw-wan2-2-i2v-lightning-4-8step-custom.hf.space",
-    api: "/generate_video",
-    maxDuration: 5,
-    build: (s, file) => ({
-      input_image: file,
-      last_image: null,
-      prompt: s.prompt,
-      steps: Math.min(s.steps, 8),
-      negative_prompt: s.negative,
-      duration_seconds: Math.min(s.duration, 5),
-      guidance_scale: s.guidance,
-      guidance_scale_2: 1,
-      seed: Math.max(0, s.seed),
-      randomize_seed: s.seed < 0,
-      quality: 5,
-      scheduler: "UniPCMultistep",
-      flow_shift: 3,
-      frame_multiplier: 16,
-      safe_mode: false,
-      video_component: true,
-    }),
+    key: "seedance-2.6-flash",
+    label: "Seedance 2.6 Flash",
+    model: "bytedance/seedance-2.6/flash/image-to-video",
+    imageField: "image_url",
+    negative: false,
   },
   {
-    key: "wan-presales",
-    label: "Wan 2.2 I2V (PreSales, butuh PRO)",
-    space: "preSalesAIAutomation/imagetovideo",
-    url: "https://presalesaiautomation-imagetovideo.hf.space",
-    api: "/generate_video_sync",
-    maxDuration: 5,
-    build: (s, file) => ({
-      input_image: file,
-      prompt: s.prompt,
-      steps: s.steps,
-      negative_prompt: s.negative,
-      duration_seconds: Math.min(s.duration, 5),
-      guidance_scale: s.guidance,
-      guidance_scale_2: 1,
-      seed: Math.max(0, s.seed),
-      randomize_seed: s.seed < 0,
-    }),
+    key: "veo31-fast",
+    label: "Veo 3.1 Fast",
+    model: "fal-ai/veo3.1/fast/image-to-video",
+    imageField: "image_url",
+    negative: true,
+  },
+  {
+    key: "h3-max-turbo",
+    label: "MiniMax H3 Max Turbo",
+    model: "minimax/h3-max-turbo/image-to-video",
+    imageField: "image_url",
+    negative: false,
   },
 ];
+
+function falModel(key) {
+  return FAL_MODELS.find((item) => item.key === key) || FAL_MODELS[0];
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Gambar tidak bisa dibaca."));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function falErrorBody(response) {
+  const body = await response.text();
+  let detail = body;
+  try {
+    const parsed = JSON.parse(body);
+    detail = parsed.detail || parsed.message || parsed.error || body;
+  } catch {
+    /* pakai teks mentah */
+  }
+  return `fal.ai HTTP ${response.status}: ${String(detail).slice(0, 180)}`;
+}
+
+async function submitFal(provider, settings, file, onStatus) {
+  if (!settings.falKey) throw new Error("API key fal.ai belum diisi (Pengaturan lanjutan).");
+  const dataUrl = await fileToDataUrl(file);
+  const payload = { prompt: settings.prompt, [provider.imageField]: dataUrl };
+  if (provider.negative && settings.negative) payload.negative_prompt = settings.negative;
+  const headers = { "Content-Type": "application/json", Authorization: `Key ${settings.falKey}` };
+
+  onStatus(`Mengirim ke ${provider.label}`);
+  const submit = await fetch(`${FAL_QUEUE}/${provider.model}`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  if (!submit.ok) throw new Error(await falErrorBody(submit));
+  const job = await submit.json();
+
+  const deadline = Date.now() + JOB_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    await sleep(2500);
+    const statusResponse = await fetch(job.status_url, { headers });
+    if (!statusResponse.ok) throw new Error(await falErrorBody(statusResponse));
+    const status = await statusResponse.json();
+    if (status.status === "COMPLETED") {
+      const resultResponse = await fetch(job.response_url, { headers });
+      if (!resultResponse.ok) throw new Error(await falErrorBody(resultResponse));
+      const [found] = findVideo(await resultResponse.json());
+      if (!found) throw new Error("Respons fal.ai tidak berisi berkas video.");
+      return found;
+    }
+    if (status.status === "FAILED") throw new Error(status.error || "Job fal.ai gagal.");
+    onStatus(
+      typeof status.queue_position === "number" && status.queue_position > 0
+        ? `Antrean fal.ai · posisi ${status.queue_position}`
+        : "Merender di fal.ai"
+    );
+  }
+  throw new Error("Waktu tunggu fal.ai habis (15 menit).");
+}
+
 const state = {
   file: null,
   busy: false,
@@ -142,26 +158,22 @@ function classify(message) {
   const text = String(message || "");
   const lowered = text.toLowerCase();
 
-  if (lowered.includes("runs limit")) {
-    return { quota: true, daily: true, resetAt: null, label: "kuota harian GPU habis" };
+  if (lowered.includes("fal.ai http 401") || lowered.includes("fal.ai http 403")) {
+    return { quota: false, label: "API key fal.ai ditolak" };
   }
-  if (lowered.includes("zerogpu quota") || lowered.includes("exceeded your free")) {
-    let resetAt = null;
-    const clock = text.match(/try again in (\d+):(\d{2}):(\d{2})/i);
-    if (clock) {
-      const [h, m, s] = clock.slice(1).map(Number);
-      resetAt = Date.now() + ((h * 60 + m) * 60 + s) * 1000;
-    }
-    return { quota: true, daily: false, resetAt, label: "kuota GPU habis" };
+  if (
+    lowered.includes("fal.ai http 402") ||
+    lowered.includes("balance") ||
+    lowered.includes("insufficient") ||
+    lowered.includes("exhausted")
+  ) {
+    return { quota: true, daily: false, resetAt: null, label: "saldo fal.ai habis" };
   }
-  if (lowered.includes("queue is full") || lowered.includes("antrean space")) {
-    return { quota: false, label: "Space penuh" };
-  }
-  if (lowered.includes("token hugging face ditolak")) {
-    return { quota: false, label: "token HF ditolak" };
+  if (lowered.includes("fal.ai http 422")) {
+    return { quota: false, label: "model menolak parameter (422)" };
   }
   if (lowered.includes("failed to fetch") || lowered.includes("networkerror")) {
-    return { quota: false, label: "gagal menghubungi Space (jaringan/CORS)" };
+    return { quota: false, label: "gagal menghubungi penyedia (jaringan/CORS)" };
   }
   return { quota: false, label: text.slice(0, 160) || "error tidak dikenal" };
 }
@@ -188,18 +200,18 @@ async function getEndpoint(space, apiName, token) {
         fetch(`${space}/config`, { headers: authHeaders(token) }),
         fetch(`${space}${GRADIO_PATH}/info`, { headers: authHeaders(token) }),
       ]);
-      if (!configResponse.ok) throw new Error(`Space tidak dapat dibaca (HTTP ${configResponse.status}).`);
-      if (!infoResponse.ok) throw new Error(`Info Space tidak tersedia (HTTP ${infoResponse.status}).`);
+      if (!configResponse.ok) throw new Error(`Endpoint tidak dapat dibaca (HTTP ${configResponse.status}).`);
+      if (!infoResponse.ok) throw new Error(`Info endpoint tidak tersedia (HTTP ${infoResponse.status}).`);
 
       const config = await configResponse.json();
       const info = await infoResponse.json();
       const name = apiName.replace(/^\//, "");
 
       const fnIndex = (config.dependencies || []).findIndex((dependency) => dependency.api_name === name);
-      if (fnIndex < 0) throw new Error(`Endpoint ${apiName} tidak tersedia di Space ini.`);
+      if (fnIndex < 0) throw new Error(`Endpoint ${apiName} tidak tersedia di server ini.`);
 
       const parameters = info.named_endpoints?.[`/${name}`]?.parameters || [];
-      if (!parameters.length) throw new Error(`Parameter ${apiName} tidak terbaca dari Space.`);
+      if (!parameters.length) throw new Error(`Parameter ${apiName} tidak terbaca dari server.`);
 
       const paramNames = parameters.map((parameter) => parameter.parameter_name);
       const specs = parameters.map((parameter) => ({
@@ -293,10 +305,10 @@ async function uploadImage(space, file, token) {
     headers: authHeaders(token),
     body: form,
   });
-  if (response.status === 401) throw new Error("Token Hugging Face ditolak (401).");
+  if (response.status === 401) throw new Error("Endpoint Gradio menolak akses (401).");
   if (!response.ok) throw new Error(`Gagal mengunggah gambar (HTTP ${response.status}).`);
   const paths = await response.json();
-  if (!Array.isArray(paths) || !paths.length) throw new Error("Space tidak menerima berkas gambar.");
+  if (!Array.isArray(paths) || !paths.length) throw new Error("Server tidak menerima berkas gambar.");
   return { path: paths[0], meta: { _type: "gradio.FileData" } };
 }
 
@@ -306,11 +318,11 @@ async function queueJoin(space, { fnIndex, data, sessionHash, token }) {
     headers: { "Content-Type": "application/json", ...authHeaders(token) },
     body: JSON.stringify({ data, fn_index: fnIndex, session_hash: sessionHash }),
   });
-  if (response.status === 503) throw new Error("Antrean Space sedang penuh, coba lagi sebentar.");
-  if (response.status === 401) throw new Error("Token Hugging Face ditolak (401).");
-  if (!response.ok) throw new Error(`Space menolak permintaan (HTTP ${response.status}).`);
+  if (response.status === 503) throw new Error("Antrean server sedang penuh, coba lagi sebentar.");
+  if (response.status === 401) throw new Error("Endpoint Gradio menolak akses (401).");
+  if (!response.ok) throw new Error(`Server menolak permintaan (HTTP ${response.status}).`);
   const body = await response.json();
-  if (!body.event_id) throw new Error("Space tidak memberi event_id.");
+  if (!body.event_id) throw new Error("Server tidak memberi event_id.");
   return body.event_id;
 }
 
@@ -352,7 +364,7 @@ async function* queueStream(space, sessionHash, signal, token) {
 
 async function submitOnce(provider, settings, file, onStatus) {
   const { url: space } = provider;
-  const token = settings.token;
+  const token = "";
 
   const { fnIndex, specs } = await getEndpoint(space, provider.api, token);
   const fileData = await uploadImage(space, file, token);
@@ -374,16 +386,16 @@ async function submitOnce(provider, settings, file, onStatus) {
       if (message.msg === "process_completed") {
         const output = message.output || {};
         if (message.success === false || output.error) {
-          throw new Error(output.error || output.title || "Space gagal memproses permintaan.");
+          throw new Error(output.error || output.title || "Server gagal memproses permintaan.");
         }
         return output.data;
       }
       if (message.msg === "unexpected_error" || message.msg === "queue_full") {
-        throw new Error(message.output?.error || message.title || "Space mengembalikan error.");
+        throw new Error(message.output?.error || message.title || "Server mengembalikan error.");
       }
       onStatus(message);
     }
-    throw new Error("Koneksi ke Space terputus sebelum video selesai.");
+    throw new Error("Koneksi ke server terputus sebelum video selesai.");
   } finally {
     clearTimeout(timer);
     controller.abort();
@@ -484,7 +496,7 @@ function localServerHint() {
   if (state.watchdog && state.watchdog.healthy) return "";
   return (
     " Server GPU milikmu juga belum terhubung: jalankan `python local/serve.py` di PC-mu lalu muat ulang" +
-    " halaman ini — generasi akan memakai GPU-mu sendiri tanpa kuota Hugging Face."
+    " halaman ini — generasi akan memakai GPU-mu sendiri tanpa kredit penyedia mana pun."
   );
 }
 
@@ -582,25 +594,17 @@ function renderGallery() {
 
 /* ---------------- form ---------------- */
 function readSettings() {
-  const eco = $("ecoMode").checked;
-  const noToken = $("noToken").checked;
-  const rawDuration = Number($("duration").value);
-  const rawSteps = Number($("steps").value);
   return {
     prompt: $("prompt").value.trim(),
     negative: $("negative").value.trim(),
-    duration: eco ? Math.min(rawDuration, 2) : rawDuration,
-    steps: eco ? Math.min(rawSteps, 4) : rawSteps,
-    rawDuration,
-    rawSteps,
-    eco,
-    noToken,
+    duration: Number($("duration").value),
+    steps: Number($("steps").value),
     seed: Number($("seed").value || -1),
     guidance: Number($("guidance").value || 1),
-    provider: $("provider").value,
+    falModel: $("falModel").value,
+    falKey: $("falKey").value.trim(),
     customUrl: $("customUrl").value.trim().replace(/\/+$/, ""),
     customApi: $("customApi").value.trim() || "/generate_video",
-    token: noToken ? "" : $("hfToken").value.trim(),
   };
 }
 
@@ -612,9 +616,7 @@ function applySettings(settings) {
   $("steps").value = settings.rawSteps ?? settings.steps ?? 6;
   $("seed").value = settings.seed ?? -1;
   $("guidance").value = settings.guidance ?? 1;
-  if (settings.provider) $("provider").value = settings.provider;
-  if (typeof settings.eco === "boolean") $("ecoMode").checked = settings.eco;
-  if (typeof settings.noToken === "boolean") $("noToken").checked = settings.noToken;
+  if (settings.falModel) $("falModel").value = settings.falModel;
   if (typeof settings.customUrl === "string") $("customUrl").value = settings.customUrl;
   if (typeof settings.customApi === "string") $("customApi").value = settings.customApi;
   syncOutputs();
@@ -628,6 +630,11 @@ async function loadWatchdogStatus() {
     const status = await response.json();
     state.watchdog = status;
     const source = localStorage.getItem("motion-studio-web:endpoint-source");
+    // Space Hugging Face tidak lagi dipakai sebagai endpoint sendiri.
+    if (/\.hf\.space/i.test(status.endpoint || "")) {
+      renderWatchdogNote(status);
+      return;
+    }
     if (status.healthy && status.endpoint && source !== "user") {
       $("customUrl").value = status.endpoint;
       if (status.api) $("customApi").value = status.api;
@@ -651,20 +658,24 @@ function renderWatchdogNote(status) {
 }
 
 function persist() {
-  const { token, ...rest } = readSettings();
+  const { falKey, ...rest } = readSettings();
   localStorage.setItem("motion-studio-web:settings", JSON.stringify(rest));
-  if (token) localStorage.setItem("motion-studio-web:token", token);
-  else localStorage.removeItem("motion-studio-web:token");
+  if (falKey) localStorage.setItem("motion-studio-web:fal-key", falKey);
+  else localStorage.removeItem("motion-studio-web:fal-key");
 }
 
 function restore() {
   try {
     const saved = JSON.parse(localStorage.getItem("motion-studio-web:settings") || "null");
-    if (saved) applySettings(saved);
-    const token = localStorage.getItem("motion-studio-web:token");
-    if (token) {
-      $("hfToken").value = token;
-      $("statusPill").textContent = "siap · token tersimpan";
+    if (saved) {
+      if (/\.hf\.space/i.test(saved.customUrl || "")) delete saved.customUrl;
+      applySettings(saved);
+      if (!saved.customUrl) localStorage.removeItem("motion-studio-web:endpoint-source");
+    }
+    const falKey = localStorage.getItem("motion-studio-web:fal-key");
+    if (falKey) {
+      $("falKey").value = falKey;
+      $("statusPill").textContent = "siap · API key tersimpan";
     }
   } catch {
     /* pengaturan rusak, abaikan */
@@ -679,11 +690,8 @@ function setFill(input) {
 }
 
 function syncOutputs() {
-  const eco = $("ecoMode").checked;
-  const duration = Number($("duration").value);
-  const steps = Number($("steps").value);
-  $("durationOut").textContent = eco ? `${Math.min(duration, 2).toFixed(1)} s` : `${duration.toFixed(1)} s`;
-  $("stepsOut").textContent = eco ? String(Math.min(steps, 4)) : String(steps);
+  $("durationOut").textContent = `${Number($("duration").value).toFixed(1)} s`;
+  $("stepsOut").textContent = String(Number($("steps").value));
   setFill($("duration"));
   setFill($("steps"));
 }
@@ -742,45 +750,52 @@ async function generate() {
       ]
     : [];
 
-  const fallback =
-    settings.provider === "auto"
-      ? PROVIDERS
-      : [
-          PROVIDERS.find((p) => p.key === settings.provider),
-          ...PROVIDERS.filter((p) => p.key !== settings.provider),
-        ].filter(Boolean);
-  // Endpoint sendiri dicoba lebih dulu, provider publik tetap jadi cadangan.
-  const order = [...custom, ...fallback];
+  const chosen = falModel(settings.falModel);
+  const fal = [
+    {
+      key: "fal",
+      kind: "fal",
+      label: `fal.ai \u00b7 ${chosen.label}`,
+      model: chosen.model,
+      imageField: chosen.imageField,
+      negative: chosen.negative,
+      maxDuration: 10,
+    },
+  ];
+  // Endpoint Gradio milik sendiri dicoba lebih dulu, fal.ai jadi cadangan.
+  const order = [...custom, ...fal];
 
   setBusy(true);
   state.startedAt = Date.now();
   $("errorBox").hidden = true;
-  showOverlay("Menyiapkan", "Mengunggah gambar ke Space");
+  showOverlay("Menyiapkan", "Menyiapkan permintaan");
 
   const failures = [];
   const quotaResets = [];
   let quotaDaily = false;
 
   for (const provider of order) {
-    const isCustom = provider.key === "custom";
-    // Token hanya dikirim ke Space Hugging Face; endpoint milik sendiri tidak perlu
-    // menerima kredensial pengguna.
-    const tokenAllowed = !isCustom || /\.hf\.space\/?$/.test(provider.url);
-    const credentials = [];
-    if (settings.token && tokenAllowed) credentials.push(["token", settings.token]);
-    credentials.push([isCustom ? "kustom" : "anonim", ""]);
+    const isFal = provider.kind === "fal";
+    const credentials = [[isFal ? "fal.ai" : "kustom", ""]];
 
     for (const [label, token] of credentials) {
       try {
-        const data = await submitOnce(
-          provider,
-          { ...settings, token },
-          state.file,
-          (message) => renderStatus(message, provider, label)
-        );
-        const [found] = findVideo(data);
-        if (!found) throw new Error("Respons Space tidak berisi berkas video.");
-        const videoUrl = /^https?:/i.test(found) ? found : `${provider.url}${GRADIO_PATH}/file=${found}`;
+        let videoUrl;
+        if (isFal) {
+          videoUrl = await submitFal(provider, settings, state.file, (message) =>
+            renderStatus(message, provider, label)
+          );
+        } else {
+          const data = await submitOnce(
+            provider,
+            { ...settings, token },
+            state.file,
+            (message) => renderStatus(message, provider, label)
+          );
+          const [found] = findVideo(data);
+          if (!found) throw new Error("Respons Gradio tidak berisi berkas video.");
+          videoUrl = /^https?:/i.test(found) ? found : `${provider.url}${GRADIO_PATH}/file=${found}`;
+        }
 
         const entry = {
           videoUrl,
@@ -816,21 +831,11 @@ async function generate() {
   setBusy(false);
 
   if (quotaResets.length || quotaDaily) {
-    if (quotaResets.length) {
-      const wait = (Math.min(...quotaResets) - Date.now()) / 1000;
-      showError(
-        `Kuota GPU gratis untuk image-to-video sedang habis (token & anonim). Coba lagi dalam ${humanWait(
-          wait
-        )}, atau isi token akun Hugging Face PRO di Pengaturan lanjutan untuk kuota harian yang jauh lebih besar.` +
-          localServerHint()
-      );
-    } else {
-      showError(
-        "Kuota GPU gratis untuk image-to-video sudah habis untuk hari ini (batas jumlah run ZeroGPU per IP). " +
-          "Isi token akun Hugging Face PRO di Pengaturan lanjutan untuk kuota yang jauh lebih besar, atau coba lagi besok." +
-          localServerHint()
-      );
-    }
+    showError(
+      "Saldo/kredit penyedia AI habis. Isi ulang kredit fal.ai di dashboard mereka, atau pakai endpoint " +
+        "Gradio milikmu sendiri." +
+        localServerHint()
+    );
   } else {
     showError(`Semua provider gagal. ${failures.slice(-3).join(" | ")}`);
   }
@@ -1034,17 +1039,14 @@ async function loadSample() {
 }
 
 function init() {
-  const select = $("provider");
-  const auto = document.createElement("option");
-  auto.value = "auto";
-  auto.textContent = "Otomatis (fallback berurutan)";
-  select.appendChild(auto);
-  for (const provider of PROVIDERS) {
+  const select = $("falModel");
+  for (const model of FAL_MODELS) {
     const option = document.createElement("option");
-    option.value = provider.key;
-    option.textContent = `${provider.label} · maks ${provider.maxDuration}s`;
+    option.value = model.key;
+    option.textContent = model.label;
     select.appendChild(option);
   }
+  select.value = FAL_MODELS[0].key;
 
   bindDropzone();
   restore();
@@ -1068,7 +1070,6 @@ function init() {
     area.focus();
   });
   ["duration", "steps"].forEach((id) => $(id).addEventListener("input", syncOutputs));
-  $("ecoMode").addEventListener("change", syncOutputs);
   $("customUrl").addEventListener("input", () => {
     const value = $("customUrl").value.trim();
     if (value) localStorage.setItem("motion-studio-web:endpoint-source", "user");

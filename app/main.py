@@ -11,9 +11,8 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
 
 from .config import (
-    ALLOW_ANONYMOUS,
     DEFAULT_PROVIDER,
-    HF_TOKEN,
+    FAL_KEY,
     MAX_UPLOAD_MB,
     OUTPUT_DIR,
     STATIC_DIR,
@@ -42,8 +41,8 @@ async def get_config() -> dict[str, Any]:
     return {
         "providers": available_providers(),
         "default_provider": DEFAULT_PROVIDER,
-        "token_configured": bool(HF_TOKEN),
-        "anonymous_allowed": ALLOW_ANONYMOUS,
+        "fal_key_configured": bool(FAL_KEY),
+        "fal_key_configured": bool(FAL_KEY),
         "max_upload_mb": MAX_UPLOAD_MB,
         "max_duration": 5.0,
         "quota": quota_status(),
@@ -52,7 +51,7 @@ async def get_config() -> dict[str, Any]:
 
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
-    return {"status": "ok", "token_configured": bool(HF_TOKEN), "quota": quota_status()}
+    return {"status": "ok", "fal_key_configured": bool(FAL_KEY), "quota": quota_status()}
 
 
 def _normalize_image(raw: bytes) -> tuple[bytes, int, int]:

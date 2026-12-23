@@ -1,7 +1,7 @@
 {
   "name": "motion-studio-endpoint-watchdog",
-  "version": "0.1.0",
-  "description": "Mengawasi endpoint image-to-video yang diterbitkan PC pemilik: cek kesehatan tiap 20 menit, menyalakan ulang bila mati, dan menulis laporan watchdog.json tanpa menimpa status pemilik.",
+  "version": "0.2.0",
+  "description": "Mengawasi endpoint image-to-video yang diterbitkan PC pemilik: cek kesehatan tiap 20 menit, menyalakan ulang server lewat perintah sendiri bila mati, dan menulis laporan watchdog.json tanpa menimpa status pemilik. Tidak memakai Hugging Face.",
   "automation": {
     "schema_version": "openhands.automation.plugin.v1",
     "entrypoint": {
@@ -33,11 +33,6 @@
           "default": "",
           "description": "Opsional: perintah untuk menyalakan ulang server, mis. ssh user@host 'systemctl --user restart motion-studio'. URL baru yang dicetak akan dipakai"
         },
-        "hf_space_id": {
-          "type": "string",
-          "default": "",
-          "description": "Opsional: id Space (owner/nama) yang di-restart lewat API Hugging Face bila endpoint mati"
-        },
         "report_repo": {
           "type": "string",
           "default": "antonocik/motion-studio",
@@ -52,14 +47,6 @@
           "type": "string",
           "default": "gh-pages",
           "description": "Branch yang dilayani GitHub Pages"
-        },
-        "fallback_spaces": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "default": [],
-          "description": "Space publik yang diperiksa bila PC pemilik belum menerbitkan status; yang hidup dilaporkan dan dijaga tetap hangat"
         }
       }
     },

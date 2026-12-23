@@ -12,10 +12,9 @@ STATIC_DIR = BASE_DIR / "static"
 OUTPUT_DIR = BASE_DIR / "outputs"
 UPLOAD_DIR = BASE_DIR / "uploads"
 
-HF_TOKEN = os.getenv("HF_TOKEN", "").strip()
-ALLOW_ANONYMOUS = os.getenv("ALLOW_ANONYMOUS", "1").lower() in {"1", "true", "yes"}
+FAL_KEY = os.getenv("FAL_KEY", "").strip()
 DEFAULT_PROVIDER = os.getenv("DEFAULT_PROVIDER", "auto").strip()
-# Endpoint Gradio milik sendiri (notebook Kaggle/Colab atau server lokal).
+# Endpoint Gradio milik sendiri (server GPU lokal atau notebook).
 CUSTOM_SPACE_URL = os.getenv("CUSTOM_SPACE_URL", "").strip().rstrip("/")
 CUSTOM_SPACE_API = os.getenv("CUSTOM_SPACE_API", "/generate_video").strip() or "/generate_video"
 

@@ -11,7 +11,7 @@
       href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css?v=9" />
+    <link rel="stylesheet" href="./styles.css?v=10" />
   </head>
   <body>
     <div class="aurora" aria-hidden="true">
@@ -123,34 +123,19 @@
               </div>
             </div>
             <div class="field">
-              <label for="provider">Provider</label>
-              <select id="provider"></select>
-            </div>
-            <div class="field">
-              <label class="check" for="ecoMode">
-                <input type="checkbox" id="ecoMode" />
-                <span>Hemat kuota GPU — 4 langkah, durasi maks 2 dtk</span>
-              </label>
+              <label for="falModel">Model fal.ai</label>
+              <select id="falModel"></select>
               <p class="field__note">
-                Kuota ZeroGPU dihitung dalam detik-GPU, bukan jumlah video. Langkah dan durasi lebih
-                sedikit membuat satu generasi jauh lebih murah, jadi jatah harian bisa dipakai untuk
-                lebih banyak klip.
+                Semua model di sini berjalan di fal.ai. Durasi ditentukan model, bukan slider di atas.
               </p>
             </div>
             <div class="field">
-              <label for="hfToken">Token Hugging Face (opsional)</label>
-              <input type="password" id="hfToken" placeholder="hf_..." autocomplete="off" />
+              <label for="falKey">API key fal.ai</label>
+              <input type="password" id="falKey" placeholder="key-id:key-secret" autocomplete="off" />
               <p class="field__note">
-                Disimpan hanya di localStorage browser kamu. Tanpa token, generasi memakai kuota
-                anonim per-IP. Token akun PRO memberi kuota harian jauh lebih besar.
-              </p>
-              <label class="check" for="noToken">
-                <input type="checkbox" id="noToken" />
-                <span>Abaikan token — paksa pakai kuota anonim</span>
-              </label>
-              <p class="field__note">
-                Kuota token dan kuota anonim adalah dua jatah terpisah di Hugging Face. Kalau jatah
-                token habis, sakelar ini membuat aplikasi mencoba jatah anonim.
+                Disimpan hanya di localStorage browser kamu, dikirim langsung ke
+                <code>queue.fal.run</code>. Buat di fal.ai &rarr; Keys. Tanpa key, generasi memakai
+                endpoint Gradio milikmu atau mode gerak kamera.
               </p>
             </div>
             <div class="field">
@@ -161,15 +146,15 @@
               </div>
               <p class="field__note" id="watchdogNote" hidden></p>
               <p class="field__note">
-                Isi URL Gradio milikmu — misalnya dari notebook gratis di Kaggle/Colab atau server di
-                komputermu. Endpoint ini dicoba lebih dulu dan <strong>kuota Hugging Face tidak dipakai
-                sama sekali</strong>; bila gagal, aplikasi tetap jatuh ke Space publik. Kosongkan untuk
-                kembali memakai Space publik saja.
+                Isi URL Gradio milikmu — misalnya notebook di Kaggle/Colab atau server GPU di
+                komputermu (`local/serve.py`). Endpoint ini dicoba lebih dulu dan
+                <strong>tidak memakai kredit fal.ai sama sekali</strong>; bila gagal, aplikasi jatuh ke
+                fal.ai.
               </p>
             </div>
             <p class="field__note">
-              Batas kuota GPU ditetapkan oleh Hugging Face per akun/IP dan tidak bisa dilewati dari
-              aplikasi ini. Untuk tanpa batas sepenuhnya, pakai endpoint sendiri di atas.
+              Aplikasi ini tidak memakai Hugging Face. Generasi AI lewat fal.ai (butuh API key berisi
+              saldo); tanpa saldo, endpoint Gradio milikmu atau mode gerak kamera tetap bekerja.
             </p>
           </div>
         </details>
@@ -179,7 +164,7 @@
           <kbd>Ctrl ↵</kbd>
         </button>
         <p class="hint" id="hintText">
-          Mode statis: browser memanggil langsung Gradio API Hugging Face Spaces (tanpa backend).
+          Mode statis: browser memanggil langsung API fal.ai atau endpoint Gradio milikmu (tanpa backend).
         </p>
       </section>
 
@@ -252,6 +237,6 @@
 
     <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 
-    <script type="module" src="./app.js?v=9"></script>
+    <script type="module" src="./app.js?v=10"></script>
   </body>
 </html>

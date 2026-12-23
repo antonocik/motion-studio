@@ -154,23 +154,6 @@ def check_health(endpoint: str, api_name: str) -> tuple[bool, str]:
     return True, "ok"
 
 
-def restart_space(space_id: str) -> tuple[str, None]:
-    token = get_secret("HF_TOKEN")
-    if not token:
-        return "HF_TOKEN tidak tersedia, restart Space dilewati", None
-    request = urllib.request.Request(
-        f"https://huggingface.co/api/spaces/{space_id}/restart",
-        data=b"",
-        headers={"Authorization": f"Bearer {token}", "User-Agent": "motion-studio-watchdog/1.0"},
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            return f"restart Space {space_id}: HTTP {response.status}", None
-    except Exception as exc:  # noqa: BLE001
-        return f"restart Space {space_id} gagal: {exc}", None
-
-
 def restart_command(command: str) -> tuple[str, str | None]:
     """Jalankan perintah restart dan ambil URL baru bila dicetak (mis. tautan gradio.live)."""
     try:
@@ -187,20 +170,6 @@ def restart_command(command: str) -> tuple[str, str | None]:
         return note, new_url
     except Exception as exc:  # noqa: BLE001
         return f"restart_command gagal: {exc}", None
-
-
-def probe_fallbacks(spaces: list[str], api_name: str) -> tuple[str, bool, str]:
-    """Periksa Space publik berurutan; kembalikan yang pertama hidup."""
-    notes = []
-    for space in spaces:
-        candidate = (space or "").strip().rstrip("/")
-        if not candidate:
-            continue
-        healthy, note = check_health(candidate, api_name)
-        notes.append(f"{candidate}: {note}")
-        if healthy:
-            return candidate, True, "ok"
-    return "", False, " | ".join(notes[-3:]) or "daftar fallback kosong"
 
 
 def wait_until_healthy(endpoint: str, api_name: str, deadline: float) -> tuple[bool, str]:
@@ -268,19 +237,15 @@ def main() -> int:
     report_branch = config.get("report_branch") or "gh-pages"
 
     if not endpoint:
-        print("belum ada endpoint dari PC pemilik, memeriksa Space publik")
-        fallbacks = config.get("fallback_spaces") or []
-        fallback_url, fallback_ok, fallback_note = probe_fallbacks(fallbacks, api_name)
-        print(f"fallback: {'hidup ' + fallback_url if fallback_ok else fallback_note}")
+        print("belum ada endpoint dari PC pemilik")
         report = {
             "checked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "endpoint": fallback_url,
-            "healthy": fallback_ok,
-            "source": "public-fallback" if fallback_ok else "none",
+            "endpoint": "",
+            "healthy": False,
+            "source": "none",
             "note": (
-                "PC pemilik belum menerbitkan status.json; memakai Space publik yang hidup"
-                if fallback_ok
-                else "PC pemilik belum menerbitkan status.json dan tidak ada Space publik yang hidup"
+                "PC pemilik belum menerbitkan status.json; jalankan `python local/serve.py` "
+                "atau isi endpoint_url di konfigurasi otomasi"
             ),
         }
         print(publish_report(report_repo, report_path, report_branch, report))
@@ -294,7 +259,6 @@ def main() -> int:
     restart_note = ""
     if not healthy:
         command = (config.get("restart_command") or "").strip()
-        space_id = (config.get("hf_space_id") or "").strip()
         restarted = False
         if command:
             restart_note, new_url = restart_command(command)
@@ -302,9 +266,6 @@ def main() -> int:
                 endpoint = new_url.rstrip("/")
                 print(f"endpoint baru dari restart: {endpoint}")
             restarted = "keluar 0" in restart_note
-        elif space_id:
-            restart_note, _ = restart_space(space_id)
-            restarted = "HTTP 2" in restart_note
         else:
             restart_note = "tidak ada target restart yang dikonfigurasi"
 
