@@ -1,12 +1,25 @@
-import { Client } from "https://esm.sh/@gradio/client@2.9.0";
-
 const $ = (id) => document.getElementById(id);
+
+const GRADIO_PATH = "/gradio_api";
+const JOB_TIMEOUT_MS = 15 * 60 * 1000;
+
+function randId(length = 10) {
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  let out = "";
+  for (let i = 0; i < length; i += 1) out += chars[Math.floor(Math.random() * chars.length)];
+  return out;
+}
+
+function authHeaders(token) {
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 const PROVIDERS = [
   {
     key: "wan-upsampler",
     label: "Wan 2.2 I2V (Upsampler)",
     space: "Upsampler/wan-2-2-14b-image-to-video",
+    url: "https://upsampler-wan-2-2-14b-image-to-video.hf.space",
     api: "/generate_video",
     maxDuration: 5,
     build: (s, file) => ({
@@ -26,6 +39,7 @@ const PROVIDERS = [
     key: "wan-presales",
     label: "Wan 2.2 I2V (PreSales)",
     space: "preSalesAIAutomation/imagetovideo",
+    url: "https://presalesaiautomation-imagetovideo.hf.space",
     api: "/generate_video_sync",
     maxDuration: 5,
     build: (s, file) => ({
@@ -44,6 +58,7 @@ const PROVIDERS = [
     key: "wan-lightning",
     label: "Wan 2.2 Lightning",
     space: "AST-1320/Wan-2.2-14B-Image-to-Video-Lightning",
+    url: "https://ast-1320-wan-2-2-14b-image-to-video-lightning.hf.space",
     api: "/generate_video",
     maxDuration: 5.1,
     build: (s, file) => ({
@@ -77,7 +92,7 @@ const state = {
   gallery: [],
 };
 
-const clientCache = new Map();
+const endpointCache = new Map();
 
 /* ---------------- helpers ---------------- */
 function toast(message, kind = "info") {
@@ -101,6 +116,10 @@ function humanWait(seconds) {
 function classify(message) {
   const text = String(message || "");
   const lowered = text.toLowerCase();
+
+  if (lowered.includes("runs limit")) {
+    return { quota: true, daily: true, resetAt: null, label: "kuota harian GPU habis" };
+  }
   if (lowered.includes("zerogpu quota") || lowered.includes("exceeded your free")) {
     let resetAt = null;
     const clock = text.match(/try again in (\d+):(\d{2}):(\d{2})/i);
@@ -108,10 +127,13 @@ function classify(message) {
       const [h, m, s] = clock.slice(1).map(Number);
       resetAt = Date.now() + ((h * 60 + m) * 60 + s) * 1000;
     }
-    return { quota: true, resetAt, label: "kuota GPU habis" };
+    return { quota: true, daily: false, resetAt, label: "kuota GPU habis" };
   }
-  if (lowered.includes("at capacity") || lowered.includes("too many requests")) {
+  if (lowered.includes("queue is full") || lowered.includes("antrean space")) {
     return { quota: false, label: "Space penuh" };
+  }
+  if (lowered.includes("token hugging face ditolak")) {
+    return { quota: false, label: "token HF ditolak" };
   }
   if (lowered.includes("failed to fetch") || lowered.includes("networkerror")) {
     return { quota: false, label: "gagal menghubungi Space (jaringan/CORS)" };
@@ -132,42 +154,153 @@ function findVideo(node, found = []) {
   return found;
 }
 
-/* ---------------- gradio client ---------------- */
-async function getClient(space, token) {
-  const key = `${space}|${token || "anon"}`;
-  if (!clientCache.has(key)) {
-    const promise = token
-      ? Client.connect(space, { hf_token: token })
-      : Client.connect(space);
-    clientCache.set(key, promise);
+/* ---------------- protokol Gradio (queue API) ---------------- */
+async function getEndpoint(space, apiName, token) {
+  const key = `${space}|${apiName}`;
+  if (!endpointCache.has(key)) {
+    const promise = (async () => {
+      const [configResponse, infoResponse] = await Promise.all([
+        fetch(`${space}/config`, { headers: authHeaders(token) }),
+        fetch(`${space}${GRADIO_PATH}/info`, { headers: authHeaders(token) }),
+      ]);
+      if (!configResponse.ok) throw new Error(`Space tidak dapat dibaca (HTTP ${configResponse.status}).`);
+      if (!infoResponse.ok) throw new Error(`Info Space tidak tersedia (HTTP ${infoResponse.status}).`);
+
+      const config = await configResponse.json();
+      const info = await infoResponse.json();
+      const name = apiName.replace(/^\//, "");
+
+      const fnIndex = (config.dependencies || []).findIndex((dependency) => dependency.api_name === name);
+      if (fnIndex < 0) throw new Error(`Endpoint ${apiName} tidak tersedia di Space ini.`);
+
+      const paramNames = (info.named_endpoints?.[`/${name}`]?.parameters || []).map(
+        (parameter) => parameter.parameter_name
+      );
+      if (!paramNames.length) throw new Error(`Parameter ${apiName} tidak terbaca dari Space.`);
+
+      return { fnIndex, paramNames };
+    })();
+    endpointCache.set(key, promise);
   }
   try {
-    return await clientCache.get(key);
+    return await endpointCache.get(key);
   } catch (error) {
-    clientCache.delete(key);
+    endpointCache.delete(key);
     throw error;
   }
 }
 
-async function submitOnce(provider, settings, file, onStatus) {
-  const client = await getClient(provider.space, settings.token);
-  const submission = client.submit(provider.api, provider.build(settings, file));
-  let data = null;
+function toPositional(params, paramNames, apiName) {
+  const unknown = Object.keys(params).filter((key) => !paramNames.includes(key));
+  if (unknown.length) {
+    throw new Error(`Parameter ${unknown.join(", ")} tidak dikenal oleh ${apiName}.`);
+  }
+  return paramNames.map((name) => (name in params ? params[name] : null));
+}
 
-  for await (const message of submission) {
-    if (message.type === "status") {
-      onStatus(message);
-      if (message.stage === "error") {
-        const detail = typeof message.message === "string" ? message.message : JSON.stringify(message.message);
-        throw new Error(detail || "Space mengembalikan error.");
-      }
-    } else if (message.type === "data") {
-      data = message.data;
-    }
+async function uploadImage(space, file, token) {
+  const form = new FormData();
+  form.append("files", file, file.name || "input.jpg");
+  const response = await fetch(`${space}${GRADIO_PATH}/upload?upload_id=${randId()}`, {
+    method: "POST",
+    headers: authHeaders(token),
+    body: form,
+  });
+  if (response.status === 401) throw new Error("Token Hugging Face ditolak (401).");
+  if (!response.ok) throw new Error(`Gagal mengunggah gambar (HTTP ${response.status}).`);
+  const paths = await response.json();
+  if (!Array.isArray(paths) || !paths.length) throw new Error("Space tidak menerima berkas gambar.");
+  return { path: paths[0], meta: { _type: "gradio.FileData" } };
+}
+
+async function queueJoin(space, { fnIndex, data, sessionHash, token }) {
+  const response = await fetch(`${space}${GRADIO_PATH}/queue/join`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders(token) },
+    body: JSON.stringify({ data, fn_index: fnIndex, session_hash: sessionHash }),
+  });
+  if (response.status === 503) throw new Error("Antrean Space sedang penuh, coba lagi sebentar.");
+  if (response.status === 401) throw new Error("Token Hugging Face ditolak (401).");
+  if (!response.ok) throw new Error(`Space menolak permintaan (HTTP ${response.status}).`);
+  const body = await response.json();
+  if (!body.event_id) throw new Error("Space tidak memberi event_id.");
+  return body.event_id;
+}
+
+async function* queueStream(space, sessionHash, signal, token) {
+  const response = await fetch(
+    `${space}${GRADIO_PATH}/queue/data?session_hash=${sessionHash}`,
+    { headers: authHeaders(token), signal }
+  );
+  if (!response.ok || !response.body) {
+    throw new Error(`Koneksi progres gagal (HTTP ${response.status}).`);
   }
 
-  if (!data) throw new Error("Space tidak mengembalikan data.");
-  return data;
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  while (true) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += decoder.decode(value, { stream: true });
+    const chunks = buffer.split("\n\n");
+    buffer = chunks.pop();
+
+    for (const chunk of chunks) {
+      const payload = chunk
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trim())
+        .join("\n");
+      if (!payload) continue;
+      try {
+        yield JSON.parse(payload);
+      } catch {
+        /* potongan bukan JSON lengkap, abaikan */
+      }
+    }
+  }
+}
+
+async function submitOnce(provider, settings, file, onStatus) {
+  const { url: space } = provider;
+  const token = settings.token;
+
+  const { fnIndex, paramNames } = await getEndpoint(space, provider.api, token);
+  const fileData = await uploadImage(space, file, token);
+  const sessionHash = randId();
+  const eventId = await queueJoin(space, {
+    fnIndex,
+    data: toPositional(provider.build(settings, fileData), paramNames, provider.api),
+    sessionHash,
+    token,
+  });
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), JOB_TIMEOUT_MS);
+
+  try {
+    for await (const message of queueStream(space, sessionHash, controller.signal, token)) {
+      if (message.event_id && message.event_id !== eventId) continue;
+
+      if (message.msg === "process_completed") {
+        const output = message.output || {};
+        if (message.success === false || output.error) {
+          throw new Error(output.error || output.title || "Space gagal memproses permintaan.");
+        }
+        return output.data;
+      }
+      if (message.msg === "unexpected_error" || message.msg === "queue_full") {
+        throw new Error(message.output?.error || message.title || "Space mengembalikan error.");
+      }
+      onStatus(message);
+    }
+    throw new Error("Koneksi ke Space terputus sebelum video selesai.");
+  } finally {
+    clearTimeout(timer);
+    controller.abort();
+  }
 }
 
 /* ---------------- UI rendering ---------------- */
@@ -202,28 +335,37 @@ function hideOverlay() {
 }
 
 function renderStatus(message, provider, credential) {
-  const stage = message.stage;
-  if (stage === "pending") {
-    const position = message.position ?? message.queue_position;
-    const note = position ? `Menunggu antrean (posisi ${position})` : "Mengantre di Space";
-    showOverlay("Mengantre", `${provider.label} · ${credential} · ${note}`);
+  const where = `${provider.label} · ${credential}`;
+
+  if (message.msg === "estimation") {
+    const rank = message.rank ?? message.queue_position;
+    const note = rank ? `posisi antrean ${rank}` : "menunggu giliran";
+    showOverlay("Mengantre", `${where} · ${note}`);
     return;
   }
-  const progressData = message.progress_data;
-  if (progressData && progressData.length) {
-    const values = progressData
-      .map((entry) => (typeof entry.progress === "number" ? entry.progress : null))
-      .filter((value) => value !== null);
-    if (values.length) {
-      let pct = values.reduce((a, b) => a + b, 0) / values.length;
-      if (pct > 1.5) pct /= 100;
-      const desc = progressData[0]?.desc || "Membangun frame video";
-      showOverlay("Merender video", `${provider.label} · ${desc}`, pct);
-      return;
-    }
+
+  if (message.msg === "process_starts") {
+    const eta = message.eta ? ` · perkiraan ${Math.round(message.eta)}s` : "";
+    showOverlay("Merender video", `${where}${eta}`);
+    return;
   }
-  const eta = message.eta ? ` · ±${Math.round(message.eta)}s` : "";
-  showOverlay("Merender video", `${provider.label} · ${credential}${eta}`);
+
+  if (message.msg === "process_generating" || message.msg === "process_streaming") {
+    const progressData = message.progress_data || message.output?.progress_data;
+    if (Array.isArray(progressData) && progressData.length) {
+      const values = progressData
+        .map((entry) => (typeof entry.progress === "number" ? entry.progress : null))
+        .filter((value) => value !== null);
+      if (values.length) {
+        let pct = values.reduce((a, b) => a + b, 0) / values.length;
+        if (pct > 1.5) pct /= 100;
+        const desc = progressData[0]?.desc || "Membangun frame video";
+        showOverlay("Merender video", `${where} · ${desc}`, pct);
+        return;
+      }
+    }
+    showOverlay("Merender video", where);
+  }
 }
 
 function showResult({ videoUrl, provider, seed, elapsed, duration, steps }) {
@@ -454,6 +596,7 @@ async function generate() {
 
   const failures = [];
   const quotaResets = [];
+  let quotaDaily = false;
 
   for (const provider of order) {
     const credentials = [];
@@ -468,8 +611,9 @@ async function generate() {
           state.file,
           (message) => renderStatus(message, provider, label)
         );
-        const [videoUrl] = findVideo(data);
-        if (!videoUrl) throw new Error("Respons Space tidak berisi berkas video.");
+        const [found] = findVideo(data);
+        if (!found) throw new Error("Respons Space tidak berisi berkas video.");
+        const videoUrl = /^https?:/i.test(found) ? found : `${provider.url}${GRADIO_PATH}/file=${found}`;
 
         const entry = {
           videoUrl,
@@ -493,6 +637,7 @@ async function generate() {
         failures.push(`${provider.label} [${label}]: ${info.label}`);
         if (info.quota) {
           if (info.resetAt) quotaResets.push(info.resetAt);
+          if (info.daily) quotaDaily = true;
           continue;
         }
         break;
@@ -503,13 +648,20 @@ async function generate() {
   hideOverlay();
   setBusy(false);
 
-  if (quotaResets.length && failures.every((line) => line.includes("kuota"))) {
-    const wait = (Math.min(...quotaResets) - Date.now()) / 1000;
-    showError(
-      `Kuota GPU gratis untuk image-to-video sedang habis (token & anonim). Coba lagi dalam ${humanWait(
-        wait
-      )}, atau isi token akun Hugging Face PRO di Pengaturan lanjutan untuk kuota harian yang jauh lebih besar.`
-    );
+  if (quotaResets.length || quotaDaily) {
+    if (quotaResets.length) {
+      const wait = (Math.min(...quotaResets) - Date.now()) / 1000;
+      showError(
+        `Kuota GPU gratis untuk image-to-video sedang habis (token & anonim). Coba lagi dalam ${humanWait(
+          wait
+        )}, atau isi token akun Hugging Face PRO di Pengaturan lanjutan untuk kuota harian yang jauh lebih besar.`
+      );
+    } else {
+      showError(
+        "Kuota GPU gratis untuk image-to-video sudah habis untuk hari ini (batas jumlah run ZeroGPU per IP). " +
+          "Isi token akun Hugging Face PRO di Pengaturan lanjutan untuk kuota yang jauh lebih besar, atau coba lagi besok."
+      );
+    }
   } else {
     showError(`Semua provider gagal. ${failures.slice(-3).join(" | ")}`);
   }
