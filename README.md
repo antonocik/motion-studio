@@ -27,6 +27,12 @@ dari Space (misalnya kuota ZeroGPU habis) bisa ditampilkan apa adanya. Token HF
 - Unggah gambar (drag & drop), tulis prompt gerakan, atur durasi/langkah/seed/guidance.
 - Progres job real-time (antrean, merender, menyimpan) dengan polling ringan.
 - Fallback otomatis ke beberapa Space bila antrean penuh atau kuota GPU habis.
+- **Mode hemat kuota**: 4 langkah dan durasi maks 2 detik. Kuota ZeroGPU dihitung
+  dalam detik-GPU, jadi biaya per klip turun beberapa kali lipat.
+- **Abaikan token**: memaksa pemakaian kuota anonim, berguna saat jatah token habis
+  karena kuota token dan kuota anonim adalah dua jatah terpisah di Hugging Face.
+- Normalisasi parameter otomatis dari metadata `/gradio_api/info` tiap Space
+  (clamp min/max, konversi enum), sehingga Space dengan batasan berbeda tetap jalan.
 - Riwayat klip tersimpan di `outputs/` lengkap dengan metadata (prompt, seed, model).
 - Tanpa database, tanpa build step: cukup Python + browser.
 
@@ -108,4 +114,25 @@ uploads/        # gambar ternormalisasi (gitignored)
 
 - Durasi per klip maksimal 5 detik (batas model Wan 2.2 I2V di Space tersebut).
 - Bergantung pada Space komunitas; bila Space berhenti, tambahkan provider baru
-  di `PROVIDERS` pada `app/providers.py`.
+  di `PROVIDERS` pada `app/providers.py` (dan `docs/app.js` untuk mode statis).
+
+## Batas kuota GPU
+
+Kuota ZeroGPU ditetapkan oleh Hugging Face dan berlaku **per akun/IP, lintas semua
+Space ZeroGPU** — menambah Space tidak menambah jatah, dan aplikasi tidak bisa
+melewatinya. Yang bisa dilakukan:
+
+| Cara | Efek |
+| --- | --- |
+| Mode hemat kuota | klip lebih murah, jumlah klip per jatah bertambah |
+| Token PRO | kuota harian jauh lebih besar |
+| Mode server di mesin sendiri | tanpa batas layanan pihak ketiga |
+
+Provider yang dipakai:
+
+| Key | Space | Catatan |
+| --- | --- | --- |
+| `wan-upsampler` | `Upsampler/wan-2-2-14b-image-to-video` | kualitas terbaik, 12 langkah maks |
+| `wan-lightning` | `AST-1320/Wan-2.2-14B-Image-to-Video-Lightning` | 30 langkah maks |
+| `wan-a14b-lightning` | `Saravutw/WAN2.2_I2V_LIGHTNING_4-8step_custom` | 4–8 langkah, paling hemat |
+| `wan-presales` | `preSalesAIAutomation/imagetovideo` | hanya berguna dengan token PRO |

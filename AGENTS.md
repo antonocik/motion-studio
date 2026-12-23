@@ -52,3 +52,13 @@ curl -s localhost:12000/api/health
   backend `app/providers.py` memakai `max_steps` per provider.
 - Space `preSalesAIAutomation/imagetovideo` meminta durasi GPU ~318s sehingga selalu ditolak untuk
   kredensial anonim; ia ditaruh paling akhir dan hanya berguna dengan token PRO.
+
+## Kuota ZeroGPU (temuan lapangan)
+
+- Kuota ZeroGPU bersifat **global per akun/IP**, bukan per Space: Space ZeroGPU baru
+  yang belum pernah dipakai tetap menolak dengan pesan yang sama. Menambah provider
+  ZeroGPU tidak menambah jatah; nilainya hanya untuk fallback saat Space sibuk/mati.
+- Kuota dihitung dalam detik-GPU, jadi `steps` dan `duration_seconds` adalah tuas
+  utama untuk menambah jumlah klip per jatah (lihat mode hemat kuota).
+- Kuota token dan kuota anonim adalah dua jatah terpisah; sakelar "abaikan token"
+  membuat aplikasi memakai jatah anonim saat jatah token habis.
