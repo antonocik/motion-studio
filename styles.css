@@ -933,3 +933,26 @@ input[type="range"]::-moz-range-thumb {
 .field__note[data-health="down"] {
   color: #fca5a5;
 }
+
+.error-box__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+}
+
+.error-box__note {
+  margin: 0.55rem 0 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--text-dim, #9aa4b2);
+}
+
+.ghost-btn--accent {
+  border-color: rgba(120, 230, 180, 0.45);
+  color: #8ff0c4;
+}
+
+.ghost-btn--accent:hover {
+  background: rgba(120, 230, 180, 0.12);
+}

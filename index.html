@@ -11,7 +11,7 @@
       href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css?v=8" />
+    <link rel="stylesheet" href="./styles.css?v=9" />
   </head>
   <body>
     <div class="aurora" aria-hidden="true">
@@ -213,7 +213,16 @@
         <div class="error-box" id="errorBox" hidden>
           <strong>Generasi gagal</strong>
           <p id="errorText"></p>
-          <button type="button" class="ghost-btn" id="errorRetry">Coba lagi</button>
+          <div class="error-box__actions">
+            <button type="button" class="ghost-btn" id="errorRetry">Coba lagi</button>
+            <button type="button" class="ghost-btn ghost-btn--accent" id="motionBtn">
+              Buat gerak kamera (tanpa kuota)
+            </button>
+          </div>
+          <p class="error-box__note">
+            Gerak kamera dari gambarmu sendiri, dirender di browser. Bukan difusi AI, tapi selalu tersedia
+            walau kuota GPU habis dan tanpa server.
+          </p>
         </div>
 
         <div class="meta-strip" id="metaStrip" hidden>
@@ -225,7 +234,7 @@
 
         <div class="stage__actions">
           <a class="primary-btn primary-btn--quiet" id="downloadBtn" target="_blank" rel="noopener" hidden>
-            <span class="primary-btn__label">Buka / unduh MP4</span>
+            <span class="primary-btn__label">Buka / unduh video</span>
           </a>
           <button type="button" class="ghost-btn" id="reuseBtn" hidden>Pakai setelan ini</button>
         </div>
@@ -243,6 +252,6 @@
 
     <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 
-    <script type="module" src="./app.js?v=8"></script>
+    <script type="module" src="./app.js?v=9"></script>
   </body>
 </html>
