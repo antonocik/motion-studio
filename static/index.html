@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Motion Studio — Gambar jadi Video</title>
+    <meta name="description" content="Ubah satu gambar dan satu prompt menjadi klip video sinematik." />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <div class="aurora" aria-hidden="true">
+      <span class="aurora__blob aurora__blob--mint"></span>
+      <span class="aurora__blob aurora__blob--blue"></span>
+      <span class="aurora__grid"></span>
+    </div>
+
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand__mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+            <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h5l2 2.5h4A2.5 2.5 0 0 1 20 10v6.5A2.5 2.5 0 0 1 17.5 19h-11A2.5 2.5 0 0 1 4 16.5z" />
+            <path d="M10.5 11.2v4.1l3.6-2.05z" fill="currentColor" stroke="none" />
+          </svg>
+        </span>
+        <div>
+          <h1>Motion Studio</h1>
+          <p>Gambar + prompt menjadi klip video</p>
+        </div>
+      </div>
+      <div class="topbar__status">
+        <span class="pill" id="tokenPill">memeriksa kredensial…</span>
+        <span class="pill pill--ghost" id="modelPill">model: —</span>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="panel composer">
+        <div class="panel__head">
+          <h2>Input</h2>
+          <span class="step-tag">01</span>
+        </div>
+
+        <label class="dropzone" id="dropzone" tabindex="0">
+          <input type="file" id="imageInput" accept="image/png,image/jpeg,image/webp,image/bmp" hidden />
+          <img id="preview" alt="Pratinjau gambar" hidden />
+          <div class="dropzone__empty" id="dropzoneEmpty">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5" />
+              <path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" />
+            </svg>
+            <strong>Letakkan gambar di sini</strong>
+            <span>atau klik untuk memilih · PNG, JPG, WEBP · maks 15 MB</span>
+          </div>
+          <span class="dropzone__swap" id="dropzoneSwap" hidden>Ganti gambar</span>
+        </label>
+
+        <div class="field">
+          <div class="field__label">
+            <label for="prompt">Prompt gerakan</label>
+            <span id="promptCount">0/1500</span>
+          </div>
+          <textarea
+            id="prompt"
+            rows="4"
+            maxlength="1500"
+            placeholder="Contoh: kamera mendorong maju perlahan, ombak bergerak lembut, cahaya senja keemasan"
+          ></textarea>
+          <div class="chips" id="promptChips">
+            <button type="button" data-prompt="kamera bergerak maju perlahan, sinematik, detail tajam">Dolly in</button>
+            <button type="button" data-prompt="ombak bergerak lembut, riak air realistis, cahaya keemasan">Ombak lembut</button>
+            <button type="button" data-prompt="rambut dan kain tertiup angin sepoi, gerakan halus">Tertiup angin</button>
+            <button type="button" data-prompt="drone shot perlahan naik, lanskap sinematik, golden hour">Drone shot</button>
+            <button type="button" data-prompt="hujan turun, lampu kota berkilau, refleksi basah">Hujan kota</button>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <div class="field">
+            <div class="field__label">
+              <label for="duration">Durasi</label>
+              <output id="durationOut">3.5 s</output>
+            </div>
+            <input type="range" id="duration" min="1" max="5" step="0.5" value="3.5" />
+          </div>
+          <div class="field">
+            <div class="field__label">
+              <label for="steps">Langkah difusi</label>
+              <output id="stepsOut">6</output>
+            </div>
+            <input type="range" id="steps" min="4" max="20" step="1" value="6" />
+          </div>
+        </div>
+
+        <details class="advanced">
+          <summary>Pengaturan lanjutan</summary>
+          <div class="advanced__body">
+            <div class="field">
+              <label for="negative">Negative prompt</label>
+              <textarea id="negative" rows="2" placeholder="blurry, low quality, jitter, watermark"></textarea>
+            </div>
+            <div class="grid-2">
+              <div class="field">
+                <label for="seed">Seed</label>
+                <div class="seed-row">
+                  <input type="number" id="seed" value="-1" min="-1" max="2147483647" />
+                  <button type="button" class="ghost-btn" id="seedRandom">Acak</button>
+                </div>
+              </div>
+              <div class="field">
+                <label for="guidance">Guidance</label>
+                <input type="number" id="guidance" value="1" min="0" max="10" step="0.1" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="provider">Provider</label>
+              <select id="provider"></select>
+            </div>
+          </div>
+        </details>
+
+        <button class="primary-btn" id="generateBtn" type="button">
+          <span class="primary-btn__label">Generate video</span>
+          <kbd>Ctrl ↵</kbd>
+        </button>
+        <p class="hint" id="hintText">Model Wan 2.2 · fallback otomatis ke beberapa Space bila antrean penuh.</p>
+      </section>
+
+      <section class="panel stage">
+        <div class="panel__head">
+          <h2>Hasil</h2>
+          <span class="step-tag">02</span>
+        </div>
+
+        <div class="stage__frame" id="stageFrame">
+          <div class="stage__placeholder" id="stagePlaceholder">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">
+              <rect x="3" y="5" width="18" height="14" rx="3" />
+              <path d="M10.2 9.6v4.8l4-2.4z" fill="currentColor" stroke="none" />
+            </svg>
+            <p>Video hasil generasi akan muncul di sini</p>
+          </div>
+          <video id="resultVideo" controls loop muted playsinline hidden></video>
+          <div class="stage__overlay" id="stageOverlay" hidden>
+            <div class="spinner" aria-hidden="true"></div>
+            <p class="stage__stage" id="stageStage">Menyiapkan</p>
+            <p class="stage__detail" id="stageDetail">Menunggu slot worker</p>
+            <div class="bar" id="bar"><span id="barFill"></span></div>
+            <div class="stage__foot">
+              <span id="stagePercent">—</span>
+              <span id="stageTimer">0.0 s</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="error-box" id="errorBox" hidden>
+          <strong>Generasi gagal</strong>
+          <p id="errorText"></p>
+          <button type="button" class="ghost-btn" id="errorRetry">Coba lagi</button>
+        </div>
+
+        <div class="meta-strip" id="metaStrip" hidden>
+          <span class="meta" id="metaModel">—</span>
+          <span class="meta" id="metaSeed">seed —</span>
+          <span class="meta" id="metaDuration">—</span>
+          <span class="meta" id="metaElapsed">—</span>
+        </div>
+
+        <div class="stage__actions">
+          <a class="primary-btn primary-btn--quiet" id="downloadBtn" download hidden>
+            <span class="primary-btn__label">Unduh MP4</span>
+          </a>
+          <button type="button" class="ghost-btn" id="reuseBtn" hidden>Pakai setelan ini</button>
+        </div>
+      </section>
+    </main>
+
+    <section class="panel gallery">
+      <div class="panel__head">
+        <h2>Riwayat klip</h2>
+        <button type="button" class="ghost-btn" id="refreshGallery">Muat ulang</button>
+      </div>
+      <div class="gallery__grid" id="galleryGrid"></div>
+      <p class="gallery__empty" id="galleryEmpty">Belum ada klip. Hasil generasi akan tersimpan di sini.</p>
+    </section>
+
+    <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+
+    <script src="/static/app.js" defer></script>
+  </body>
+</html>

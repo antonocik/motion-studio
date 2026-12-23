@@ -1,2 +1,94 @@
-# motion-studio
-Generator video dari gambar + prompt (FastAPI + Hugging Face Spaces)
+# Motion Studio
+
+Aplikasi web untuk mengubah **satu gambar + satu prompt** menjadi klip video pendek.
+Backend FastAPI, frontend statis tanpa build step, dan generasi dijalankan lewat
+Gradio API milik Hugging Face Spaces (model Wan 2.2 Image-to-Video).
+
+![alur](https://img.shields.io/badge/stack-FastAPI%20%2B%20vanilla%20JS-6ff2c0)
+
+## Fitur
+
+- Unggah gambar (drag & drop), tulis prompt gerakan, atur durasi/langkah/seed/guidance.
+- Progres job real-time (antrean, merender, menyimpan) dengan polling ringan.
+- Fallback otomatis ke beberapa Space bila antrean penuh atau kuota GPU habis.
+- Riwayat klip tersimpan di `outputs/` lengkap dengan metadata (prompt, seed, model).
+- Tanpa database, tanpa build step: cukup Python + browser.
+
+## Menjalankan
+
+```bash
+cd /workspace/project
+python3 -m pip install -r requirements.txt
+cp .env.example .env          # lalu isi HF_TOKEN
+python3 -m app.main           # default: http://0.0.0.0:12000
+```
+
+Buka `http://localhost:12000`.
+
+## Konfigurasi (`.env`)
+
+| Variabel | Default | Keterangan |
+| --- | --- | --- |
+| `HF_TOKEN` | kosong | Token Hugging Face. Dipakai untuk kuota akun. |
+| `ALLOW_ANONYMOUS` | `1` | Pakai kuota anonim per-IP bila kuota token habis. |
+| `DEFAULT_PROVIDER` | `auto` | `auto` atau key provider (lihat `/api/config`). |
+| `MAX_CONCURRENT_JOBS` | `2` | Jumlah worker generasi paralel. |
+| `JOB_TIMEOUT` | `900` | Batas waktu satu job (detik). |
+| `MAX_UPLOAD_MB` | `15` | Batas ukuran gambar unggahan. |
+| `HOST` / `PORT` | `0.0.0.0` / `12000` | Alamat server. |
+
+`.env` berisi token dan **tidak** ikut ter-commit (lihat `.gitignore`).
+
+## Cara kerja
+
+Serverless router Hugging Face tidak menyajikan model video, sehingga generasi
+memakai Gradio API Space publik. Setiap permintaan dicoba berurutan:
+
+1. Provider sesuai pilihan (atau semua provider bila `auto`).
+2. Kredensial `token` lebih dulu, lalu `anonymous` bila kuota token habis.
+3. Bila Space error/penuh, lanjut ke provider berikutnya.
+
+Kuota ZeroGPU gratis terbatas (± beberapa puluh detik GPU per hari per kredensial),
+jadi klip pendek dengan langkah rendah lebih hemat. Akun PRO mendapat kuota jauh
+lebih besar; atur lewat `HF_TOKEN`.
+
+## API
+
+| Method | Path | Keterangan |
+| --- | --- | --- |
+| `GET` | `/api/config` | Provider, status token, kuota. |
+| `GET` | `/api/health` | Health check. |
+| `POST` | `/api/generate` | Multipart: `image`, `prompt`, `duration`, `steps`, `seed`, `guidance`, `negative_prompt`, `provider`. |
+| `GET` | `/api/jobs/{id}` | Status satu job. |
+| `GET` | `/api/jobs` | Daftar job terbaru. |
+| `GET` | `/api/gallery` | Riwayat klip. |
+| `DELETE` | `/api/gallery/{id}` | Hapus klip. |
+| `GET` | `/media/videos/{file}` | File MP4 hasil. |
+
+Contoh:
+
+```bash
+curl -X POST localhost:12000/api/generate \
+  -F image=@foto.jpg \
+  -F "prompt=kamera bergerak maju perlahan, ombak lembut" \
+  -F duration=3 -F steps=6
+```
+
+## Struktur
+
+```
+app/
+  config.py     # env & path
+  providers.py  # adapter Space + fallback + klasifikasi error
+  jobs.py       # job manager, penyimpanan metadata, galeri
+  main.py       # route FastAPI
+static/         # index.html, styles.css, app.js
+outputs/        # MP4 + JSON metadata (gitignored)
+uploads/        # gambar ternormalisasi (gitignored)
+```
+
+## Batasan
+
+- Durasi per klip maksimal 5 detik (batas model Wan 2.2 I2V di Space tersebut).
+- Bergantung pada Space komunitas; bila Space berhenti, tambahkan provider baru
+  di `PROVIDERS` pada `app/providers.py`.
