@@ -1,6 +1,9 @@
 {
-  "checked_at": "2026-12-23T05:39:49Z",
-  "endpoint": "",
+  "checked_at": "2026-12-23T05:40:09Z",
+  "endpoint": "https://uji-lokal-abc123.gradio.live",
   "healthy": false,
-  "note": "endpoint belum pernah diterbitkan PC pemilik"
+  "note": "info gagal: HTTP Error 404: Not Found | tidak ada target restart yang dikonfigurasi",
+  "restart": "tidak ada target restart yang dikonfigurasi",
+  "consecutive_failures": 1,
+  "owner_status_checked_at": "2026-12-23T05:38:55Z"
 }
