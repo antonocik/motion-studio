@@ -32,3 +32,17 @@ curl -s localhost:12000/api/health
   oleh semua Space. `_quota_block` menyimpan waktu reset agar tidak menembak berulang.
 - Kegagalan kuota diklasifikasikan sebagai `kind="quota"`; kegagalan Space sebagai
   `unavailable`/`busy` sehingga fallback tetap berjalan.
+
+## Catatan mode statis (GitHub Pages)
+
+- `docs/` adalah build statis untuk Pages; `static/` adalah UI yang memakai backend FastAPI.
+- Jangan pakai `@gradio/client` di `docs/app.js`: `submit()` menelan error server sehingga semua
+  kegagalan tampil sebagai "Space tidak mengembalikan data". Pakai protokol antrean Gradio
+  langsung: `GET /config` (fn_index), `GET /gradio_api/info` (urutan parameter),
+  `POST /gradio_api/upload`, `POST /gradio_api/queue/join`, lalu
+  `GET /gradio_api/queue/data?session_hash=...`.
+- Pesan error asli hanya muncul di `queue/data` sebagai `process_completed` dengan
+  `success: false` dan `output.error`; endpoint `/gradio_api/call/{api}/{event_id}` memberi
+  `event: error` dengan `data: null` (tidak berguna).
+- Kuota ZeroGPU gratis dibatasi per IP (jumlah run) dan per detik GPU; habis -> tunggu reset
+  atau pakai token. Uji di sandbox ikut menghabiskan kuota IP sandbox, bukan IP pengguna.
