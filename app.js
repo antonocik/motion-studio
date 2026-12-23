@@ -732,6 +732,13 @@ async function generate() {
     return;
   }
 
+  if (!settings.falKey && !settings.customUrl) {
+    $("advancedPanel").open = true;
+    $("falKey").focus();
+    toast("Isi API key fal.ai dulu (Pengaturan lanjutan), atau pakai mode gerak kamera.", "error");
+    return;
+  }
+
   settings.seed = settings.seed >= 0 ? settings.seed : Math.floor(Math.random() * 2147483647);
   persist();
 
@@ -1047,6 +1054,9 @@ function init() {
     select.appendChild(option);
   }
   select.value = FAL_MODELS[0].key;
+  select.addEventListener("change", () => {
+    $("modelPill").textContent = `model: fal.ai \u00b7 ${falModel(select.value).label}`;
+  });
 
   bindDropzone();
   restore();
