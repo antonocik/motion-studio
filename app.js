@@ -63,6 +63,32 @@ const PROVIDERS = [
     }),
   },
   {
+    key: "wan-a14b-lightning",
+    label: "Wan 2.2 I2V A14B · Lightning",
+    space: "Saravutw/WAN2.2_I2V_LIGHTNING_4-8step_custom",
+    url: "https://saravutw-wan2-2-i2v-lightning-4-8step-custom.hf.space",
+    api: "/generate_video",
+    maxDuration: 5,
+    build: (s, file) => ({
+      input_image: file,
+      last_image: null,
+      prompt: s.prompt,
+      steps: Math.min(s.steps, 8),
+      negative_prompt: s.negative,
+      duration_seconds: Math.min(s.duration, 5),
+      guidance_scale: s.guidance,
+      guidance_scale_2: 1,
+      seed: Math.max(0, s.seed),
+      randomize_seed: s.seed < 0,
+      quality: 5,
+      scheduler: "UniPCMultistep",
+      flow_shift: 3,
+      frame_multiplier: 16,
+      safe_mode: false,
+      video_component: true,
+    }),
+  },
+  {
     key: "wan-presales",
     label: "Wan 2.2 I2V (PreSales, butuh PRO)",
     space: "preSalesAIAutomation/imagetovideo",
@@ -518,15 +544,23 @@ function renderGallery() {
 
 /* ---------------- form ---------------- */
 function readSettings() {
+  const eco = $("ecoMode").checked;
+  const noToken = $("noToken").checked;
+  const rawDuration = Number($("duration").value);
+  const rawSteps = Number($("steps").value);
   return {
     prompt: $("prompt").value.trim(),
     negative: $("negative").value.trim(),
-    duration: Number($("duration").value),
-    steps: Number($("steps").value),
+    duration: eco ? Math.min(rawDuration, 2) : rawDuration,
+    steps: eco ? Math.min(rawSteps, 4) : rawSteps,
+    rawDuration,
+    rawSteps,
+    eco,
+    noToken,
     seed: Number($("seed").value || -1),
     guidance: Number($("guidance").value || 1),
     provider: $("provider").value,
-    token: $("hfToken").value.trim(),
+    token: noToken ? "" : $("hfToken").value.trim(),
   };
 }
 
@@ -534,11 +568,13 @@ function applySettings(settings) {
   if (!settings) return;
   $("prompt").value = settings.prompt ?? "";
   $("negative").value = settings.negative ?? "";
-  $("duration").value = settings.duration ?? 3.5;
-  $("steps").value = settings.steps ?? 6;
+  $("duration").value = settings.rawDuration ?? settings.duration ?? 3.5;
+  $("steps").value = settings.rawSteps ?? settings.steps ?? 6;
   $("seed").value = settings.seed ?? -1;
   $("guidance").value = settings.guidance ?? 1;
   if (settings.provider) $("provider").value = settings.provider;
+  if (typeof settings.eco === "boolean") $("ecoMode").checked = settings.eco;
+  if (typeof settings.noToken === "boolean") $("noToken").checked = settings.noToken;
   syncOutputs();
   updateCount();
 }
@@ -572,8 +608,11 @@ function setFill(input) {
 }
 
 function syncOutputs() {
-  $("durationOut").textContent = `${Number($("duration").value).toFixed(1)} s`;
-  $("stepsOut").textContent = $("steps").value;
+  const eco = $("ecoMode").checked;
+  const duration = Number($("duration").value);
+  const steps = Number($("steps").value);
+  $("durationOut").textContent = eco ? `${Math.min(duration, 2).toFixed(1)} s` : `${duration.toFixed(1)} s`;
+  $("stepsOut").textContent = eco ? String(Math.min(steps, 4)) : String(steps);
   setFill($("duration"));
   setFill($("steps"));
 }
@@ -784,6 +823,7 @@ function init() {
     area.focus();
   });
   ["duration", "steps"].forEach((id) => $(id).addEventListener("input", syncOutputs));
+  $("ecoMode").addEventListener("change", syncOutputs);
   $("seedRandom").addEventListener("click", () => {
     $("seed").value = Math.floor(Math.random() * 2147483647);
   });
