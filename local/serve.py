@@ -198,7 +198,11 @@ def serve(model_id: str, low_vram: bool, share: bool, token: str) -> None:
         )
         public = (share_url or local_url or "").rstrip("/")
         log(f"melayani di {public}")
-        log(publish_status(public, True, "PC lokal siap", token))
+        published = publish_status(public, True, "PC lokal siap", token)
+        log(published)
+        if "terbit:" not in published:
+            log("PERINGATAN: aplikasi TIDAK akan tahu URL di atas. Perbaiki token GitHub")
+            log("            (butuh izin Contents: read & write), lalu jalankan: python local/serve.py --doctor")
 
         last_beat = time.time()
         try:
@@ -219,8 +223,80 @@ def serve(model_id: str, low_vram: bool, share: bool, token: str) -> None:
         log(publish_status(public, False, "tunnel putus, menyiapkan ulang", token))
 
 
+def doctor() -> int:
+    """Periksa prasyarat di PC ini: dependensi, GPU, token GitHub, dan status terbit."""
+    problems: list[str] = []
+    print("== Motion Studio · pemeriksaan PC ==")
+    print(f"python {sys.version.split()[0]} · {sys.platform}")
+
+    missing = []
+    for module in ("torch", "diffusers", "gradio", "imageio"):
+        try:
+            imported = __import__(module)
+            print(f"  ok   {module} {getattr(imported, '__version__', '?')}")
+        except Exception:  # noqa: BLE001
+            print(f"  GAGAL {module} belum terpasang")
+            missing.append(module)
+    if missing:
+        problems.append(f"pip install -r requirements-local.txt  (hilang: {', '.join(missing)})")
+
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            name = torch.cuda.get_device_name(0)
+            vram = torch.cuda.get_device_properties(0).total_memory / 1024**3
+            print(f"  ok   GPU: {name} ({vram:.1f} GB)")
+            if vram < 11:
+                print("  catatan: VRAM < 11 GB, gunakan LOW_VRAM=1 atau model lebih kecil")
+        else:
+            print("  GAGAL CUDA tidak tersedia")
+            problems.append("pasang driver NVIDIA + torch versi CUDA (lihat pytorch.org)")
+    except Exception:  # noqa: BLE001
+        pass
+
+    token = os.getenv("GITHUB_TOKEN", "").strip()
+    if not token:
+        print("  GAGAL GITHUB_TOKEN kosong")
+        problems.append("set GITHUB_TOKEN (fine-grained, Contents: read & write pada repo status)")
+    else:
+        try:
+            request = urllib.request.Request(
+                f"https://api.github.com/repos/{STATUS_REPO}",
+                headers={"Authorization": f"Bearer {token}", "User-Agent": "motion-studio-local/1.0"},
+            )
+            with urllib.request.urlopen(request, timeout=20) as response:
+                data = json.loads(response.read())
+            can_push = (data.get("permissions") or {}).get("push")
+            print(f"  {'ok  ' if can_push else 'GAGAL'} token GitHub (push={can_push}, repo={STATUS_REPO})")
+            if not can_push:
+                problems.append("token GitHub tidak punya izin menulis ke repo status")
+        except Exception as exc:  # noqa: BLE001
+            print(f"  GAGAL token GitHub ditolak: {exc}")
+            problems.append("token GitHub tidak valid atau kedaluwarsa")
+
+    status_url = f"https://raw.githubusercontent.com/{STATUS_REPO}/{STATUS_BRANCH}/{STATUS_PATH}"
+    try:
+        with urllib.request.urlopen(status_url, timeout=20) as response:
+            current = json.loads(response.read())
+        print(f"  ok   status terbit: {current.get('endpoint')} (sehat={current.get('healthy')})")
+    except Exception:  # noqa: BLE001
+        print("  --   belum ada status terbit (server belum pernah jalan)")
+        problems.append("jalankan: python local/serve.py")
+
+    print()
+    if problems:
+        print("Yang perlu dibereskan:")
+        for index, item in enumerate(dict.fromkeys(problems), start=1):
+            print(f"  {index}. {item}")
+        return 1
+    print("Semua siap. Jalankan: python local/serve.py")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Server image-to-video lokal + tunnel publik")
+    parser.add_argument("--doctor", action="store_true", help="periksa dependensi, GPU, token, dan status")
     parser.add_argument("--publish-only", metavar="URL", help="hanya terbitkan status untuk URL ini")
     parser.add_argument("--unhealthy", action="store_true", help="tandai status sebagai mati")
     parser.add_argument("--model", default=os.getenv("MODEL_ID", DEFAULT_MODEL))
@@ -229,6 +305,9 @@ def main() -> int:
     args = parser.parse_args()
 
     token = os.getenv("GITHUB_TOKEN", "").strip()
+
+    if args.doctor:
+        return doctor()
 
     if args.publish_only:
         note = "uji manual" if args.unhealthy else "PC lokal siap"

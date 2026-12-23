@@ -21,6 +21,16 @@ Buat token GitHub (fine-grained, izin **Contents: Read and write** pada repo
 export GITHUB_TOKEN=github_pat_xxx        # Windows PowerShell: $env:GITHUB_TOKEN="github_pat_xxx"
 ```
 
+## 2. Periksa dulu (opsional, tanpa GPU terpakai)
+
+```bash
+python local/serve.py --doctor
+```
+
+Ia melaporkan: versi Python, modul yang belum terpasang, apakah CUDA/GPU terdeteksi
+beserta VRAM, apakah token GitHub benar-benar punya izin tulis, dan apakah
+`status.json` sudah pernah terbit. Kalau ada yang merah, ia menuliskan perbaikannya.
+
 ## 2. Jalankan
 
 ```bash
