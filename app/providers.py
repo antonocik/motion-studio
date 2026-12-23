@@ -21,7 +21,14 @@ from typing import Any, Callable
 from gradio_client import Client, handle_file
 from gradio_client.exceptions import AppError
 
-from .config import ALLOW_ANONYMOUS, HF_TOKEN, JOB_TIMEOUT, OUTPUT_DIR
+from .config import (
+    ALLOW_ANONYMOUS,
+    CUSTOM_SPACE_API,
+    CUSTOM_SPACE_URL,
+    HF_TOKEN,
+    JOB_TIMEOUT,
+    OUTPUT_DIR,
+)
 
 VIDEO_SUFFIXES = (".mp4", ".webm", ".mov", ".gif", ".mkv")
 
@@ -68,8 +75,12 @@ class SpaceProvider:
     max_steps: int = 12
     supports_end_image: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
+    generic: bool = False
+    strict: bool = True
 
     def build(self, req: GenerationRequest, seed: int) -> dict[str, Any]:
+        if self.generic:
+            return _generic_payload(req, seed)
         payload: dict[str, Any] = {
             "input_image": handle_file(req.image_path),
             "prompt": req.prompt,
@@ -85,6 +96,33 @@ class SpaceProvider:
             payload["end_image"] = handle_file(req.end_image_path) if req.end_image_path else None
         payload.update(self.extra)
         return payload
+
+
+def _generic_payload(req: GenerationRequest, seed: int) -> dict[str, Any]:
+    """Superset parameter untuk endpoint milik sendiri; yang tidak dikenal disaring nanti."""
+    frames = max(9, min(round(req.duration * 24 / 8) * 8 + 1, 121))
+    image = handle_file(req.image_path)
+    return {
+        "input_image": image,
+        "image": image,
+        "init_image": image,
+        "first_frame": image,
+        "prompt": req.prompt,
+        "negative_prompt": req.negative_prompt,
+        "steps": max(1, int(req.steps)),
+        "num_inference_steps": max(1, int(req.steps)),
+        "duration_seconds": round(req.duration, 2),
+        "num_frames": frames,
+        "video_length": frames,
+        "fps": 24,
+        "width": 704,
+        "height": 480,
+        "seed": int(seed),
+        "randomize_seed": False,
+        "guidance_scale": float(req.guidance),
+        "guidance": float(req.guidance),
+        "video_component": True,
+    }
 
 
 PROVIDERS: list[SpaceProvider] = [
@@ -145,6 +183,22 @@ PROVIDERS: list[SpaceProvider] = [
         max_steps=30,
     ),
 ]
+
+if CUSTOM_SPACE_URL:
+    PROVIDERS.insert(
+        0,
+        SpaceProvider(
+            key="custom",
+            label="Endpoint sendiri",
+            space=CUSTOM_SPACE_URL,
+            api=CUSTOM_SPACE_API,
+            model="Kustom",
+            max_duration=10.0,
+            max_steps=50,
+            generic=True,
+            strict=False,
+        ),
+    )
 
 PROVIDER_MAP = {p.key: p for p in PROVIDERS}
 
@@ -248,6 +302,18 @@ def _store_video(reference: str) -> Path:
     raise ProviderError(f"Hasil video tidak ditemukan: {reference[:120]}")
 
 
+def _filter_payload(client: Client, api_name: str, payload: dict[str, Any]) -> dict[str, Any]:
+    try:
+        info = client.view_api(return_format="dict", print_info=False)
+        endpoint = info.get("named_endpoints", {}).get(api_name) or {}
+        allowed = {p["parameter_name"] for p in endpoint.get("parameters", [])}
+    except Exception:
+        return payload
+    if not allowed:
+        return payload
+    return {key: value for key, value in payload.items() if key in allowed}
+
+
 def _run_provider(
     provider: SpaceProvider,
     req: GenerationRequest,
@@ -256,7 +322,10 @@ def _run_provider(
     on_progress: ProgressFn,
 ) -> Any:
     client = _client(provider.space, token)
-    job = client.submit(api_name=provider.api, **provider.build(req, seed))
+    payload = provider.build(req, seed)
+    if not provider.strict:
+        payload = _filter_payload(client, provider.api, payload)
+    job = client.submit(api_name=provider.api, **payload)
 
     deadline = time.time() + JOB_TIMEOUT
     last_note = ""
@@ -339,7 +408,8 @@ def generate(
     started = time.time()
 
     for provider in order:
-        for cred_label, token in credentials():
+        provider_creds = [("kustom", None)] if not provider.strict else credentials()
+        for cred_label, token in provider_creds:
             if _quota_block.get(cred_label, 0) > time.time():
                 failures.append(f"{provider.label} [{cred_label}]: kuota masih habis")
                 quota_hits.append(_quota_block[cred_label])

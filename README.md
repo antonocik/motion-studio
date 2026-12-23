@@ -116,6 +116,47 @@ uploads/        # gambar ternormalisasi (gitignored)
 - Bergantung pada Space komunitas; bila Space berhenti, tambahkan provider baru
   di `PROVIDERS` pada `app/providers.py` (dan `docs/app.js` untuk mode statis).
 
+## Gratis tanpa batas
+
+Tidak ada API image-to-video gratis yang benar-benar tanpa batas — semuanya memakai
+kredit atau kuota. Yang benar-benar tanpa batas adalah **menjalankan modelnya sendiri**:
+kuota ZeroGPU tidak tersentuh karena GPU-nya milikmu (atau GPU gratis Kaggle/Colab).
+
+### Cara tercepat: notebook siap pakai
+
+`notebooks/free-i2v-ltx.ipynb` menjalankan **LTX-Video** (2B, image-to-video, muat di
+T4 15 GB) di Kaggle atau Colab, lalu membuka endpoint Gradio publik.
+
+1. Kaggle → New Notebook → *Accelerator: GPU T4 x2*, *Internet: On*.
+2. Jalankan semua sel; sel terakhir mencetak `https://xxxxx.gradio.live`.
+3. Di aplikasi, buka **Pengaturan lanjutan** → **Endpoint Gradio milik sendiri**, tempel URL.
+4. Generate. Token HF dan kuota ZeroGPU tidak dipakai.
+
+Di mode server, setara dengan `CUSTOM_SPACE_URL` di `.env`:
+
+```bash
+CUSTOM_SPACE_URL=https://xxxxx.gradio.live
+CUSTOM_SPACE_API=/generate_video
+```
+
+Parameter yang tidak dikenal endpoint otomatis dibuang, jadi endpoint apa pun yang
+punya parameter `input_image` + `prompt` bisa dipakai.
+
+### Pilihan model
+
+| Model | VRAM | Catatan |
+| --- | --- | --- |
+| `Lightricks/LTX-Video` | ~12 GB | tercepat, dipakai notebook bawaan |
+| `Wan-AI/Wan2.2-TI2V-5B-Diffusers` | ~20 GB | kualitas lebih baik, 720p 24fps |
+| `Wan-AI/Wan2.1-I2V-14B-480P-Diffusers` | ~30 GB+ | kualitas terbaik, butuh GPU besar |
+| `stabilityai/stable-video-diffusion-img2vid-xt` | ~10 GB | 25 frame, tanpa prompt |
+
+### Kenapa bukan Space publik lain
+
+Kuota ZeroGPU dihitung per akun/IP dan berlaku lintas semua Space ZeroGPU. Mengganti
+Space publik tidak menambah jatah. Hanya GPU milik sendiri (atau GPU gratis notebook)
+yang benar-benar tanpa batas.
+
 ## Batas kuota GPU
 
 Kuota ZeroGPU ditetapkan oleh Hugging Face dan berlaku **per akun/IP, lintas semua
