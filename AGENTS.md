@@ -62,3 +62,15 @@ curl -s localhost:12000/api/health
   utama untuk menambah jumlah klip per jatah (lihat mode hemat kuota).
 - Kuota token dan kuota anonim adalah dua jatah terpisah; sakelar "abaikan token"
   membuat aplikasi memakai jatah anonim saat jatah token habis.
+
+## Automation (endpoint-watchdog)
+
+- `automation/endpoint-watchdog/` = plugin-spec automation (`runner: script`, tanpa LLM).
+- Batas platform: satu run automation maksimal 30 menit (`maxAutomationTimeoutSeconds`),
+  jadi automation tidak bisa menahan satu tautan `gradio.live`; ia me-restart endpoint
+  dan menangkap URL baru dari output `restart_command`.
+- Status diterbitkan ke `status.json` di branch `gh-pages` (bukan `docs/status.json` di
+  branch kerja) karena GitHub Pages melayani branch itu.
+- Aplikasi menandai asal endpoint di localStorage `motion-studio-web:endpoint-source`
+  (`user` vs `status`) supaya isian pengguna tidak ditimpa watchdog.
+- Endpoint sendiri selalu dicoba lebih dulu, provider publik tetap jadi fallback.

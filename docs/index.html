@@ -11,7 +11,7 @@
       href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css?v=6" />
+    <link rel="stylesheet" href="./styles.css?v=7" />
   </head>
   <body>
     <div class="aurora" aria-hidden="true">
@@ -162,9 +162,9 @@
               <p class="field__note" id="watchdogNote" hidden></p>
               <p class="field__note">
                 Isi URL Gradio milikmu — misalnya dari notebook gratis di Kaggle/Colab atau server di
-                komputermu. Bila diisi, semua generasi diarahkan ke sana dan <strong>kuota Hugging Face
-                tidak dipakai sama sekali</strong>. Batasnya hanya kemampuan mesinmu sendiri. Kosongkan
-                untuk kembali memakai Space publik.
+                komputermu. Endpoint ini dicoba lebih dulu dan <strong>kuota Hugging Face tidak dipakai
+                sama sekali</strong>; bila gagal, aplikasi tetap jatuh ke Space publik. Kosongkan untuk
+                kembali memakai Space publik saja.
               </p>
             </div>
             <p class="field__note">
@@ -243,6 +243,6 @@
 
     <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 
-    <script type="module" src="./app.js?v=6"></script>
+    <script type="module" src="./app.js?v=7"></script>
   </body>
 </html>

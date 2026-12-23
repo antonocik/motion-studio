@@ -729,14 +729,15 @@ async function generate() {
       ]
     : [];
 
-  const order = custom.length
-    ? custom
-    : settings.provider === "auto"
+  const fallback =
+    settings.provider === "auto"
       ? PROVIDERS
       : [
           PROVIDERS.find((p) => p.key === settings.provider),
           ...PROVIDERS.filter((p) => p.key !== settings.provider),
         ].filter(Boolean);
+  // Endpoint sendiri dicoba lebih dulu, provider publik tetap jadi cadangan.
+  const order = [...custom, ...fallback];
 
   setBusy(true);
   state.startedAt = Date.now();
@@ -748,12 +749,13 @@ async function generate() {
   let quotaDaily = false;
 
   for (const provider of order) {
-    const credentials = [];
+    const isCustom = provider.key === "custom";
     // Token hanya dikirim ke Space Hugging Face; endpoint milik sendiri tidak perlu
     // menerima kredensial pengguna.
-    const tokenAllowed = !custom.length || /\.hf\.space\/?$/.test(settings.customUrl);
+    const tokenAllowed = !isCustom || /\.hf\.space\/?$/.test(provider.url);
+    const credentials = [];
     if (settings.token && tokenAllowed) credentials.push(["token", settings.token]);
-    credentials.push([custom.length ? "kustom" : "anonim", ""]);
+    credentials.push([isCustom ? "kustom" : "anonim", ""]);
 
     for (const [label, token] of credentials) {
       try {
