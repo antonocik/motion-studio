@@ -11,7 +11,7 @@
       href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap"
       rel="stylesheet"
     />
-    <link rel="stylesheet" href="./styles.css?v=5" />
+    <link rel="stylesheet" href="./styles.css?v=6" />
   </head>
   <body>
     <div class="aurora" aria-hidden="true">
@@ -159,6 +159,7 @@
               <div class="seed-row">
                 <input type="text" id="customApi" placeholder="/generate_video" aria-label="Nama API" />
               </div>
+              <p class="field__note" id="watchdogNote" hidden></p>
               <p class="field__note">
                 Isi URL Gradio milikmu — misalnya dari notebook gratis di Kaggle/Colab atau server di
                 komputermu. Bila diisi, semua generasi diarahkan ke sana dan <strong>kuota Hugging Face
@@ -242,6 +243,6 @@
 
     <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
 
-    <script type="module" src="./app.js?v=5"></script>
+    <script type="module" src="./app.js?v=6"></script>
   </body>
 </html>

@@ -157,6 +157,21 @@ Kuota ZeroGPU dihitung per akun/IP dan berlaku lintas semua Space ZeroGPU. Mengg
 Space publik tidak menambah jatah. Hanya GPU milik sendiri (atau GPU gratis notebook)
 yang benar-benar tanpa batas.
 
+## Automation penjaga endpoint
+
+`automation/endpoint-watchdog/` adalah plugin automation OpenHands yang berjalan
+cron (bawaan tiap 20 menit) tanpa LLM:
+
+1. Mengecek `{endpoint}/gradio_api/info` dan `/config`.
+2. Bila endpoint mati, menjalankan `restart_command` atau me-restart Space HF
+   (`hf_space_id`).
+3. Menerbitkan `status.json` ke branch `gh-pages`; aplikasi membacanya lalu
+   otomatis memakai endpoint yang hidup.
+
+Batasnya: satu run automation maksimal 30 menit, dan tautan `gradio.live` hidup di
+dalam proses yang membuatnya. Jadi automation ini **menyalakan ulang** endpoint,
+bukan menahan satu tautan yang sama selamanya.
+
 ## Batas kuota GPU
 
 Kuota ZeroGPU ditetapkan oleh Hugging Face dan berlaku **per akun/IP, lintas semua

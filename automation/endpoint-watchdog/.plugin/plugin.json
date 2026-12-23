@@ -1,0 +1,60 @@
+{
+  "name": "motion-studio-endpoint-watchdog",
+  "version": "0.1.0",
+  "description": "Menjaga endpoint Gradio image-to-video tetap hidup, me-restart bila mati, dan menerbitkan status ke repo agar aplikasi menunjuk URL yang aktif.",
+  "automation": {
+    "schema_version": "openhands.automation.plugin.v1",
+    "entrypoint": {
+      "runner": "script",
+      "command": "python3 scripts/main.py"
+    },
+    "config_schema": {
+      "type": "object",
+      "required": [
+        "endpoint_url"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "endpoint_url": {
+          "type": "string",
+          "description": "URL Gradio yang dipantau, misalnya https://abc123.gradio.live atau https://user-space.hf.space"
+        },
+        "api_name": {
+          "type": "string",
+          "default": "/generate_video",
+          "description": "Nama endpoint Gradio yang harus tersedia agar dianggap sehat"
+        },
+        "hf_space_id": {
+          "type": "string",
+          "default": "",
+          "description": "Opsional: id Space (owner/nama) yang di-restart lewat API Hugging Face bila endpoint mati"
+        },
+        "restart_command": {
+          "type": "string",
+          "default": "",
+          "description": "Opsional: perintah shell untuk menyalakan ulang endpoint (mis. ssh ke PC sendiri)"
+        },
+        "status_repo": {
+          "type": "string",
+          "default": "antonocik/motion-studio",
+          "description": "Repo GitHub tujuan publikasi status"
+        },
+        "status_path": {
+          "type": "string",
+          "default": "docs/status.json",
+          "description": "Path berkas status di repo"
+        },
+        "status_branch": {
+          "type": "string",
+          "default": "gh-pages",
+          "description": "Branch yang dilayani GitHub Pages; status ditulis ke sini agar aplikasi bisa membacanya"
+        }
+      }
+    },
+    "suggested_trigger": {
+      "type": "cron",
+      "schedule": "*/20 * * * *",
+      "timezone": "UTC"
+    }
+  }
+}

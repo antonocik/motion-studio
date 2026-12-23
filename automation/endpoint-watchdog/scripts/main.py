@@ -1,0 +1,275 @@
+"""Watchdog endpoint image-to-video: cek kesehatan, restart bila mati, terbitkan status.
+
+Dijalankan oleh automation OpenHands dengan cron. Tanpa LLM: hanya HTTP + subprocess.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+
+HEALTH_TIMEOUT = 25
+RESTART_GRACE = 600  # detik menunggu endpoint pulih setelah restart
+POLL_INTERVAL = 20
+
+
+def get_secret(name: str) -> str:
+    if os.environ.get(name):
+        return os.environ[name].strip()
+    key = os.environ.get("SESSION_API_KEY") or os.environ.get("OH_SESSION_API_KEYS_0", "")
+    agent_url = os.environ.get("AGENT_SERVER_URL", "").rstrip("/")
+    cloud_url = os.environ.get("OPENHANDS_CLOUD_API_URL", "").rstrip("/")
+    sandbox_id = os.environ.get("SANDBOX_ID", "")
+    if agent_url:
+        target = f"{agent_url}/api/settings/secrets/{name}"
+    elif cloud_url and sandbox_id:
+        target = f"{cloud_url}/api/v1/sandboxes/{sandbox_id}/settings/secrets/{name}"
+    else:
+        print(f"secret {name} tidak tersedia: backend secret tidak dikonfigurasi")
+        return ""
+    request = urllib.request.Request(target, headers={"X-Session-API-Key": key})
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return response.read().decode().strip()
+    except Exception as exc:  # noqa: BLE001 - secret opsional, jangan gagalkan run
+        print(f"secret {name} tidak tersedia: {exc}")
+        return ""
+
+
+def fire_callback(status: str = "COMPLETED", error: str | None = None) -> None:
+    url = os.environ.get("AUTOMATION_CALLBACK_URL", "")
+    if not url:
+        return
+    body = {"status": status, "run_id": os.environ.get("AUTOMATION_RUN_ID", "")}
+    if error:
+        body["error"] = error
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(body).encode(),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {os.environ.get('AUTOMATION_CALLBACK_API_KEY', '')}",
+        },
+    )
+    try:
+        urllib.request.urlopen(request, timeout=20)
+    except Exception as exc:  # noqa: BLE001
+        print(f"Callback error: {exc}")
+
+
+_KV_TOKEN = os.environ.get("AUTOMATION_KV_TOKEN", "")
+_KV_BASE = os.environ.get("AUTOMATION_API_URL", "").rstrip("/")
+
+
+def kv_available() -> bool:
+    return bool(_KV_TOKEN and _KV_BASE)
+
+
+def kv_get(key: str):
+    if not kv_available():
+        return None
+    request = urllib.request.Request(
+        f"{_KV_BASE}/v1/kv/{key}", headers={"Authorization": f"Bearer {_KV_TOKEN}"}
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=20) as response:
+            return json.loads(response.read())["value"]
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise
+
+
+def kv_set(key: str, value) -> None:
+    if not kv_available():
+        return
+    request = urllib.request.Request(
+        f"{_KV_BASE}/v1/kv/{key}",
+        data=json.dumps(value).encode(),
+        headers={"Authorization": f"Bearer {_KV_TOKEN}", "Content-Type": "application/json"},
+        method="PUT",
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:
+        response.read()
+
+
+def load_config() -> dict:
+    path = os.environ.get("AUTOMATION_CONFIG_PATH", "")
+    if path and os.path.exists(path):
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    return json.loads(os.environ.get("AUTOMATION_CONFIG", "{}"))
+
+
+def http_json(url: str, token: str | None = None, timeout: int = HEALTH_TIMEOUT):
+    headers = {"User-Agent": "motion-studio-watchdog/1.0"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    request = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        return json.loads(response.read().decode())
+
+
+def check_health(endpoint: str, api_name: str) -> tuple[bool, str]:
+    """Endpoint sehat bila /gradio_api/info memuat api_name dan /config bisa dibaca."""
+    try:
+        info = http_json(f"{endpoint}/gradio_api/info")
+    except Exception as exc:  # noqa: BLE001
+        return False, f"info gagal: {exc}"
+
+    endpoints = info.get("named_endpoints") or {}
+    if api_name not in endpoints:
+        return False, f"endpoint {api_name} tidak ada (tersedia: {', '.join(sorted(endpoints)[:3]) or 'kosong'})"
+
+    try:
+        http_json(f"{endpoint}/config")
+    except Exception as exc:  # noqa: BLE001
+        return False, f"config gagal: {exc}"
+    return True, "ok"
+
+
+def restart_space(space_id: str) -> str:
+    token = get_secret("HF_TOKEN")
+    if not token:
+        return "HF_TOKEN tidak tersedia, restart Space dilewati"
+    request = urllib.request.Request(
+        f"https://huggingface.co/api/spaces/{space_id}/restart",
+        data=b"",
+        headers={"Authorization": f"Bearer {token}", "User-Agent": "motion-studio-watchdog/1.0"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            return f"restart Space {space_id}: HTTP {response.status}"
+    except Exception as exc:  # noqa: BLE001
+        return f"restart Space {space_id} gagal: {exc}"
+
+
+def restart_command(command: str) -> str:
+    try:
+        result = subprocess.run(  # noqa: S602 - perintah berasal dari konfigurasi pemilik automation
+            command, shell=True, capture_output=True, text=True, timeout=300
+        )
+        tail = (result.stdout or result.stderr or "").strip().splitlines()[-1:] or [""]
+        return f"restart_command keluar {result.returncode}: {tail[0][:160]}"
+    except Exception as exc:  # noqa: BLE001
+        return f"restart_command gagal: {exc}"
+
+
+def wait_until_healthy(endpoint: str, api_name: str, deadline: float) -> tuple[bool, str]:
+    while time.time() < deadline:
+        healthy, note = check_health(endpoint, api_name)
+        if healthy:
+            return True, note
+        time.sleep(POLL_INTERVAL)
+    return False, "tidak pulih dalam masa tunggu"
+
+
+def publish_status(repo: str, path: str, branch: str, status: dict, previous: dict | None) -> str:
+    if previous and previous.get("healthy") == status.get("healthy") and previous.get("endpoint") == status.get("endpoint"):
+        return "status tidak berubah, publikasi dilewati"
+
+    token = get_secret("GITHUB_TOKEN")
+    if not token:
+        return "GITHUB_TOKEN tidak tersedia, publikasi dilewati"
+
+    api = f"https://api.github.com/repos/{repo}/contents/{path}?ref={branch}"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "motion-studio-watchdog/1.0",
+    }
+
+    sha = None
+    try:
+        current = http_json(api, token=token, timeout=20)
+        sha = current.get("sha")
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404:
+            return f"baca status lama gagal: {exc}"
+
+    body = {
+        "branch": branch,
+        "message": f"chore(status): endpoint {'sehat' if status.get('healthy') else 'mati'}",
+        "content": base64.b64encode((json.dumps(status, indent=2, ensure_ascii=False) + "\n").encode()).decode(),
+    }
+    if sha:
+        body["sha"] = sha
+
+    request = urllib.request.Request(
+        api, data=json.dumps(body).encode(), headers={**headers, "Content-Type": "application/json"}, method="PUT"
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            return f"status diterbitkan: HTTP {response.status}"
+    except Exception as exc:  # noqa: BLE001
+        return f"publikasi status gagal: {exc}"
+
+
+def main() -> int:
+    config = load_config()
+    endpoint = (config.get("endpoint_url") or "").rstrip("/")
+    api_name = config.get("api_name") or "/generate_video"
+    if not endpoint:
+        raise SystemExit("config.endpoint_url wajib diisi")
+
+    state = kv_get("state") or {}
+    healthy, note = check_health(endpoint, api_name)
+    print(f"cek {endpoint} -> {'sehat' if healthy else 'mati'} ({note})")
+
+    restart_note = ""
+    if not healthy:
+        space_id = (config.get("hf_space_id") or "").strip()
+        command = (config.get("restart_command") or "").strip()
+        restarted = False
+        if command:
+            restart_note = restart_command(command)
+            restarted = "keluar 0" in restart_note
+        elif space_id:
+            restart_note = restart_space(space_id)
+            restarted = "HTTP 2" in restart_note
+        else:
+            restart_note = "tidak ada target restart yang dikonfigurasi"
+
+        print(restart_note)
+        if restarted:
+            healthy, note = wait_until_healthy(endpoint, api_name, time.time() + RESTART_GRACE)
+            print(f"setelah restart: {'sehat' if healthy else 'masih mati'} ({note})")
+
+    status = {
+        "endpoint": endpoint,
+        "api": api_name,
+        "healthy": healthy,
+        "checked_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "note": note if healthy else f"{note}{' | ' + restart_note if restart_note else ''}",
+        "failures": 0 if healthy else int(state.get("failures", 0)) + 1,
+    }
+
+    publish_note = publish_status(
+        config.get("status_repo") or "antonocik/motion-studio",
+        config.get("status_path") or "status.json",
+        config.get("status_branch") or "gh-pages",
+        status,
+        state.get("status"),
+    )
+    print(publish_note)
+
+    state.update({"status": status, "last_run": status["checked_at"], "restart": restart_note, "publish": publish_note})
+    kv_set("state", state)
+    fire_callback("COMPLETED")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:  # noqa: BLE001 - setiap jalur keluar harus melapor
+        print(f"ERROR: {exc}", file=sys.stderr)
+        fire_callback("FAILED", str(exc))
+        sys.exit(1)
