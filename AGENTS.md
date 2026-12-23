@@ -46,3 +46,9 @@ curl -s localhost:12000/api/health
   `event: error` dengan `data: null` (tidak berguna).
 - Kuota ZeroGPU gratis dibatasi per IP (jumlah run) dan per detik GPU; habis -> tunggu reset
   atau pakai token. Uji di sandbox ikut menghabiskan kuota IP sandbox, bukan IP pengguna.
+- Parameter tiap Space berbeda: `steps` Upsampler maks 12 (Lightning 30), `frame_multiplier`
+  Lightning harus angka (16/32/64/128), dan `video_component` harus `true` agar video dikembalikan.
+  `docs/app.js` menormalkan ini otomatis dari metadata `/gradio_api/info` (clamp min/max + enum);
+  backend `app/providers.py` memakai `max_steps` per provider.
+- Space `preSalesAIAutomation/imagetovideo` meminta durasi GPU ~318s sehingga selalu ditolak untuk
+  kredensial anonim; ia ditaruh paling akhir dan hanya berguna dengan token PRO.

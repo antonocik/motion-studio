@@ -65,6 +65,7 @@ class SpaceProvider:
     api: str
     model: str
     max_duration: float
+    max_steps: int = 12
     supports_end_image: bool = False
     extra: dict[str, Any] = field(default_factory=dict)
 
@@ -72,7 +73,7 @@ class SpaceProvider:
         payload: dict[str, Any] = {
             "input_image": handle_file(req.image_path),
             "prompt": req.prompt,
-            "steps": int(req.steps),
+            "steps": max(1, min(int(req.steps), self.max_steps)),
             "negative_prompt": req.negative_prompt,
             "duration_seconds": round(min(req.duration, self.max_duration), 2),
             "guidance_scale": float(req.guidance),
@@ -94,15 +95,8 @@ PROVIDERS: list[SpaceProvider] = [
         api="/generate_video",
         model="Wan 2.2 I2V A14B",
         max_duration=5.0,
+        max_steps=12,
         supports_end_image=True,
-    ),
-    SpaceProvider(
-        key="wan-presales",
-        label="Wan 2.2 I2V (PreSales)",
-        space="preSalesAIAutomation/imagetovideo",
-        api="/generate_video_sync",
-        model="Wan 2.2 I2V A14B",
-        max_duration=5.0,
     ),
     SpaceProvider(
         key="wan-lightning",
@@ -110,17 +104,27 @@ PROVIDERS: list[SpaceProvider] = [
         space="AST-1320/Wan-2.2-14B-Image-to-Video-Lightning",
         api="/generate_video",
         model="Wan 2.2 Lightning",
-        max_duration=5.1,
+        max_duration=5.0,
+        max_steps=30,
         extra={
             "last_image": None,
             "quality": 6,
             "scheduler": "UniPCMultistep",
             "flow_shift": 3.0,
-            "frame_multiplier": "16",
+            "frame_multiplier": 16,
             "safe_mode": True,
             "auto_lora_enabled": True,
-            "video_component": False,
+            "video_component": True,
         },
+    ),
+    SpaceProvider(
+        key="wan-presales",
+        label="Wan 2.2 I2V (PreSales, butuh PRO)",
+        space="preSalesAIAutomation/imagetovideo",
+        api="/generate_video_sync",
+        model="Wan 2.2 I2V A14B",
+        max_duration=5.0,
+        max_steps=30,
     ),
 ]
 
