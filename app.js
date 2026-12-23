@@ -30,14 +30,41 @@ const PROVIDERS = [
       duration_seconds: Math.min(s.duration, 5),
       guidance_scale: s.guidance,
       guidance_scale_2: 1,
-      seed: s.seed,
-      randomize_seed: false,
+      seed: Math.max(0, s.seed),
+      randomize_seed: s.seed < 0,
       end_image: null,
     }),
   },
   {
+    key: "wan-lightning",
+    label: "Wan 2.2 Lightning",
+    space: "AST-1320/Wan-2.2-14B-Image-to-Video-Lightning",
+    url: "https://ast-1320-wan-2-2-14b-image-to-video-lightning.hf.space",
+    api: "/generate_video",
+    maxDuration: 5,
+    build: (s, file) => ({
+      input_image: file,
+      last_image: null,
+      prompt: s.prompt,
+      steps: s.steps,
+      negative_prompt: s.negative,
+      duration_seconds: Math.min(s.duration, 5),
+      guidance_scale: s.guidance,
+      guidance_scale_2: 1,
+      seed: Math.max(0, s.seed),
+      randomize_seed: s.seed < 0,
+      quality: 6,
+      scheduler: "UniPCMultistep",
+      flow_shift: 3,
+      frame_multiplier: 16,
+      safe_mode: true,
+      auto_lora_enabled: true,
+      video_component: true,
+    }),
+  },
+  {
     key: "wan-presales",
-    label: "Wan 2.2 I2V (PreSales)",
+    label: "Wan 2.2 I2V (PreSales, butuh PRO)",
     space: "preSalesAIAutomation/imagetovideo",
     url: "https://presalesaiautomation-imagetovideo.hf.space",
     api: "/generate_video_sync",
@@ -50,39 +77,11 @@ const PROVIDERS = [
       duration_seconds: Math.min(s.duration, 5),
       guidance_scale: s.guidance,
       guidance_scale_2: 1,
-      seed: s.seed,
-      randomize_seed: false,
-    }),
-  },
-  {
-    key: "wan-lightning",
-    label: "Wan 2.2 Lightning",
-    space: "AST-1320/Wan-2.2-14B-Image-to-Video-Lightning",
-    url: "https://ast-1320-wan-2-2-14b-image-to-video-lightning.hf.space",
-    api: "/generate_video",
-    maxDuration: 5.1,
-    build: (s, file) => ({
-      input_image: file,
-      last_image: null,
-      prompt: s.prompt,
-      steps: s.steps,
-      negative_prompt: s.negative,
-      duration_seconds: Math.min(s.duration, 5),
-      guidance_scale: s.guidance,
-      guidance_scale_2: 1,
-      seed: s.seed,
-      randomize_seed: false,
-      quality: 6,
-      scheduler: "UniPCMultistep",
-      flow_shift: 3,
-      frame_multiplier: "16",
-      safe_mode: true,
-      auto_lora_enabled: true,
-      video_component: false,
+      seed: Math.max(0, s.seed),
+      randomize_seed: s.seed < 0,
     }),
   },
 ];
-
 const state = {
   file: null,
   busy: false,
@@ -173,12 +172,19 @@ async function getEndpoint(space, apiName, token) {
       const fnIndex = (config.dependencies || []).findIndex((dependency) => dependency.api_name === name);
       if (fnIndex < 0) throw new Error(`Endpoint ${apiName} tidak tersedia di Space ini.`);
 
-      const paramNames = (info.named_endpoints?.[`/${name}`]?.parameters || []).map(
-        (parameter) => parameter.parameter_name
-      );
-      if (!paramNames.length) throw new Error(`Parameter ${apiName} tidak terbaca dari Space.`);
+      const parameters = info.named_endpoints?.[`/${name}`]?.parameters || [];
+      if (!parameters.length) throw new Error(`Parameter ${apiName} tidak terbaca dari Space.`);
 
-      return { fnIndex, paramNames };
+      const paramNames = parameters.map((parameter) => parameter.parameter_name);
+      const specs = parameters.map((parameter) => ({
+        name: parameter.parameter_name,
+        kind: parameter.type?.type || null,
+        enum: Array.isArray(parameter.type?.enum) ? parameter.type.enum : null,
+        default: parameter.parameter_has_default ? parameter.parameter_default : null,
+        ...parseRange(parameter.type?.description),
+      }));
+
+      return { fnIndex, paramNames, specs };
     })();
     endpointCache.set(key, promise);
   }
@@ -190,12 +196,42 @@ async function getEndpoint(space, apiName, token) {
   }
 }
 
-function toPositional(params, paramNames, apiName) {
-  const unknown = Object.keys(params).filter((key) => !paramNames.includes(key));
+function parseRange(description) {
+  const match = String(description || "").match(/between\s+(-?[\d.]+)\s+and\s+(-?[\d.]+)/i);
+  if (!match) return { min: null, max: null };
+  return { min: Number(match[1]), max: Number(match[2]) };
+}
+
+function coerceValue(value, spec) {
+  if (value && typeof value === "object" && value.meta?._type) return value;
+  if (value === null || value === undefined) return spec.default ?? null;
+
+  if (spec.enum) {
+    if (spec.enum.includes(value)) return value;
+    const numeric = typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+    if (!Number.isNaN(numeric) && spec.enum.includes(numeric)) return numeric;
+    if (spec.enum.includes(String(value))) return String(value);
+    return spec.default ?? spec.enum[0];
+  }
+
+  if (spec.kind === "number" && typeof value === "number") {
+    let clamped = value;
+    if (spec.min !== null && clamped < spec.min) clamped = spec.min;
+    if (spec.max !== null && clamped > spec.max) clamped = spec.max;
+    if (clamped !== value) console.warn(`${spec.name} disesuaikan dari ${value} ke ${clamped}`);
+    return clamped;
+  }
+
+  return value;
+}
+
+function toPositional(params, specs, apiName) {
+  const known = specs.map((spec) => spec.name);
+  const unknown = Object.keys(params).filter((key) => !known.includes(key));
   if (unknown.length) {
     throw new Error(`Parameter ${unknown.join(", ")} tidak dikenal oleh ${apiName}.`);
   }
-  return paramNames.map((name) => (name in params ? params[name] : null));
+  return specs.map((spec) => coerceValue(spec.name in params ? params[spec.name] : null, spec));
 }
 
 async function uploadImage(space, file, token) {
@@ -267,12 +303,12 @@ async function submitOnce(provider, settings, file, onStatus) {
   const { url: space } = provider;
   const token = settings.token;
 
-  const { fnIndex, paramNames } = await getEndpoint(space, provider.api, token);
+  const { fnIndex, specs } = await getEndpoint(space, provider.api, token);
   const fileData = await uploadImage(space, file, token);
   const sessionHash = randId();
   const eventId = await queueJoin(space, {
     fnIndex,
-    data: toPositional(provider.build(settings, fileData), paramNames, provider.api),
+    data: toPositional(provider.build(settings, fileData), specs, provider.api),
     sessionHash,
     token,
   });
