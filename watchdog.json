@@ -1,0 +1,7 @@
+{
+  "checked_at": "2026-12-23T06:07:28Z",
+  "endpoint": "https://saravutw-wan2-2-i2v-lightning-4-8step-custom.hf.space",
+  "healthy": true,
+  "source": "public-fallback",
+  "note": "PC pemilik belum menerbitkan status.json; memakai Space publik yang hidup"
+}
