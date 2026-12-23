@@ -4,7 +4,23 @@ Aplikasi web untuk mengubah **satu gambar + satu prompt** menjadi klip video pen
 Backend FastAPI, frontend statis tanpa build step, dan generasi dijalankan lewat
 Gradio API milik Hugging Face Spaces (model Wan 2.2 Image-to-Video).
 
+**Demo online:** https://antonocik.github.io/motion-studio/ — versi statis yang
+memanggil Space langsung dari browser (tanpa backend).
+
 ![alur](https://img.shields.io/badge/stack-FastAPI%20%2B%20vanilla%20JS-6ff2c0)
+
+## Dua mode
+
+| Mode | Lokasi | Backend | Kapan dipakai |
+| --- | --- | --- | --- |
+| Server | `app/` + `static/` | FastAPI (Python) | Lokal/VPS, riwayat klip permanen di disk |
+| Statis | `docs/` | tidak ada (browser → HF Space) | GitHub Pages, cukup hosting statis |
+
+Keduanya memakai daftar Space dan strategi fallback yang sama. Versi statis
+memanggil protokol antrean Gradio (`/upload`, `/queue/join`, `/queue/data`)
+langsung dengan `fetch`, tanpa library dan tanpa CDN — sehingga pesan error asli
+dari Space (misalnya kuota ZeroGPU habis) bisa ditampilkan apa adanya. Token HF
+(opsional) disimpan di localStorage, bukan di server.
 
 ## Fitur
 
@@ -82,7 +98,8 @@ app/
   providers.py  # adapter Space + fallback + klasifikasi error
   jobs.py       # job manager, penyimpanan metadata, galeri
   main.py       # route FastAPI
-static/         # index.html, styles.css, app.js
+static/         # UI untuk mode server
+docs/           # UI statis untuk GitHub Pages (browser → HF Space)
 outputs/        # MP4 + JSON metadata (gitignored)
 uploads/        # gambar ternormalisasi (gitignored)
 ```
