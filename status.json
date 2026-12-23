@@ -1,8 +1,8 @@
 {
-  "endpoint": "https://saravutw-wan2-2-i2v-lightning-4-8step-custom.hf.space",
+  "endpoint": "https://endpoint-yang-sudah-mati.gradio.live",
   "api": "/generate_video",
-  "healthy": true,
-  "checked_at": "2026-12-23T05:23:19Z",
-  "note": "ok",
-  "failures": 0
+  "healthy": false,
+  "checked_at": "2026-12-23T05:25:41Z",
+  "note": "info gagal: HTTP Error 404: Not Found | tidak ada target restart yang dikonfigurasi",
+  "failures": 1
 }
